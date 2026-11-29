@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase, fromDb, toDb } from "./supabase";
 import { useAuth } from "./auth";
 import { createScopeRequestGuard } from "./sessionScope.js";
+import { pickClientMutationFields } from "./clientPayload.js";
 import type { Database, UUID } from "./database.types";
 import type { SaleLine } from "./types";
 import {
@@ -14,21 +15,30 @@ import {
   serializeMutation,
   setReadFailure,
   userPersistenceMessage,
+  type PersistenceErrorKind,
 } from "./persistence.js";
 
 type DomainTable = keyof Database["public"]["Tables"];
 type DomainView = keyof Database["public"]["Views"];
-const serverTimestampTables = new Set<DomainTable>(["clients", "suppliers", "inventory", "expenses"]);
+const serverTimestampTables = new Set<DomainTable>([
+  "clients",
+  "suppliers",
+  "inventory",
+  "expenses",
+]);
 
 function toMutationDb(table: DomainTable, value: Record<string, unknown>) {
-  const row = toDb(value);
+  const row = toDb(table === "clients" ? pickClientMutationFields(value) : value);
   if (serverTimestampTables.has(table)) delete row.created_at;
   return row;
 }
 
 function toUpdateDb(table: DomainTable, value: Record<string, unknown>) {
-  const row = toMutationDb(table, value);
+  const row = toDb(
+    table === "clients" ? pickClientMutationFields(value, { includeId: false }) : value,
+  );
   delete row.id;
+  if (serverTimestampTables.has(table)) delete row.created_at;
   return row;
 }
 
@@ -42,11 +52,14 @@ export function useSupabaseTable<T extends { id: string }>(
   table: DomainTable,
   orderBy = "created_at",
   orderAsc = false,
+  selectColumns = "*",
+  enabled = true,
 ) {
   const [data, setData] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorKind, setLoadErrorKind] = useState<PersistenceErrorKind | null>(null);
   const { scopeKey } = useAuth();
   const requestGuard = useRef(createRequestGuard());
   const scopeGuard = useRef(createScopeRequestGuard(scopeKey));
@@ -67,7 +80,7 @@ export function useSupabaseTable<T extends { id: string }>(
     try {
       const { data: rows, error } = await supabase
         .from(table)
-        .select("*")
+        .select(selectColumns as "*")
         .order(orderBy, { ascending: orderAsc })
         .abortSignal(controller.signal);
       if (error) throw persistenceFailure(error);
@@ -90,32 +103,45 @@ export function useSupabaseTable<T extends { id: string }>(
           saleLines.push(line);
           linesBySale.set(line.saleId, saleLines);
         }
-        parsed = parsed.map((row) => ({ ...row, lines: linesBySale.get(row.id) ?? [] } as T));
+        parsed = parsed.map((row) => ({ ...row, lines: linesBySale.get(row.id) ?? [] }) as T);
       }
       if (!isCurrent()) return;
       setData(parsed);
       setStale(false);
       setLoadError(null);
+      setLoadErrorKind(null);
       setReadFailure(table, null);
     } catch (error) {
       if (!isCurrent()) return;
-      if (persistenceFailure(error).kind === "denied") setData([]);
-      const message = userPersistenceMessage(error);
+      const failure = persistenceFailure(error);
+      if (failure.kind === "denied") setData([]);
+      const message = userPersistenceMessage(failure);
       setLoadError(message);
+      setLoadErrorKind(failure.kind);
       setStale(true);
       setReadFailure(table, message);
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [table, orderBy, orderAsc, scopeKey]);
+  }, [table, orderBy, orderAsc, selectColumns, scopeKey]);
 
   useEffect(() => {
+    if (!enabled) {
+      abortController.current?.abort();
+      requestGuard.current.begin();
+      setData([]);
+      setLoading(false);
+      setStale(true);
+      setLoadError(null);
+      setLoadErrorKind(null);
+      return;
+    }
     void refresh();
     return () => {
       abortController.current?.abort();
       requestGuard.current.begin();
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   const insert = useCallback(
     async (item: T) => {
@@ -123,8 +149,17 @@ export function useSupabaseTable<T extends { id: string }>(
         if (table === "sales") {
           const { sale, lines } = withoutSaleLines(item);
           const persistedSale = await executeAndReconcile(
-          () => supabase.from("sales").insert(toMutationDb("sales", sale as Record<string, unknown>) as never).select("*"),
-            () => supabase.from("sales").select("*").eq("id", item.id as UUID).maybeSingle(),
+            () =>
+              supabase
+                .from("sales")
+                .insert(toMutationDb("sales", sale as Record<string, unknown>) as never)
+                .select("*"),
+            () =>
+              supabase
+                .from("sales")
+                .select("*")
+                .eq("id", item.id as UUID)
+                .maybeSingle(),
             { id: item.id },
           );
           if (lines.length > 0) {
@@ -135,16 +170,22 @@ export function useSupabaseTable<T extends { id: string }>(
             }));
             const lineIds = rows.map((line) => line.id);
             try {
-              const lineResponse = await supabase.from("sale_lines").insert(
-                rows.map((line) => toDb(line as unknown as Record<string, unknown>)) as never,
-              ).select("id");
+              const lineResponse = await supabase
+                .from("sale_lines")
+                .insert(
+                  rows.map((line) => toDb(line as unknown as Record<string, unknown>)) as never,
+                )
+                .select("id");
               await confirmRows(lineResponse, lines.length);
             } catch (error) {
               const failure = persistenceFailure(error, true);
               let confirmedLineIds: string[] = [];
               if (failure.kind === "uncertain" || failure.kind === "conflict") {
                 try {
-                  const read = await supabase.from("sale_lines").select("id").in("id", lineIds as UUID[]);
+                  const read = await supabase
+                    .from("sale_lines")
+                    .select("id")
+                    .in("id", lineIds as UUID[]);
                   confirmedLineIds = (await confirmRows(read, lines.length)).map((row) => row.id);
                 } catch {
                   // The original result remains uncertain; do not retry the line insert.
@@ -168,8 +209,17 @@ export function useSupabaseTable<T extends { id: string }>(
         }
 
         const persisted = await executeAndReconcile(
-          () => supabase.from(table).insert(toMutationDb(table, item as Record<string, unknown>) as never).select("*"),
-          () => supabase.from(table).select("*").eq("id", item.id as UUID).maybeSingle(),
+          () =>
+            supabase
+              .from(table)
+              .insert(toMutationDb(table, item as Record<string, unknown>) as never)
+              .select("*"),
+          () =>
+            supabase
+              .from(table)
+              .select("*")
+              .eq("id", item.id as UUID)
+              .maybeSingle(),
           { id: item.id },
         );
         const confirmed = fromDb<T>(persisted as Record<string, unknown>);
@@ -206,7 +256,11 @@ export function useSupabaseTable<T extends { id: string }>(
   const remove = useCallback(
     async (id: string) => {
       await serializeMutation(`${table}:${id}`, async () => {
-        const response = await supabase.from(table).delete().eq("id", id as UUID).select("id");
+        const response = await supabase
+          .from(table)
+          .delete()
+          .eq("id", id as UUID)
+          .select("id");
         await confirmMutation(response, { id });
         setData((prev) => {
           const next = prev.filter((x) => x.id !== id);
@@ -217,7 +271,18 @@ export function useSupabaseTable<T extends { id: string }>(
     [table],
   );
 
-  return { data, loading, stale, loadError, insert, update, remove, refresh, setData };
+  return {
+    data,
+    loading,
+    stale,
+    loadError,
+    loadErrorKind,
+    insert,
+    update,
+    remove,
+    refresh,
+    setData,
+  };
 }
 
 /** Read-only, non-cached access to the least-privilege lookup views in CHG-05. */

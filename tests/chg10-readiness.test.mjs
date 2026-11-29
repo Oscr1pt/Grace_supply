@@ -22,7 +22,7 @@ test("email auth provider remains available for invited-user login while public 
   assert.match(emailBlock, /^enable_signup\s*=\s*true\s*$/m);
 });
 
-test("installable migrations match the reviewed 16-version sequence", () => {
+test("installable migrations match the reviewed base and approved policy sequence", () => {
   const versions = readdirSync(migrationDir)
     .filter((file) => /^\d{14}_.+\.sql$/.test(file))
     .map((file) => file.slice(0, 14))
@@ -45,12 +45,34 @@ test("installable migrations match the reviewed 16-version sequence", () => {
     "20261022230000",
     "20261022231000",
     "20261024051641",
+    "20261031120000",
+    "20261102182648",
+    "20261102230000",
+    "20261103031053",
+    "20261103120000",
+    "20261103133000",
+    "20261104145551",
+    "20261104160000",
+    "20261104163000",
+    "20261105174946",
+    "20261106090000",
+    "20261114155609",
+    "20261115150149",
+    "20261115190012",
+    "20261116022551",
+    "20261116030729",
+    "20261121154420",
+    "20261125181237",
+    "20261127003306",
+    "20261128040543",
   ]);
 });
 
 test("legacy containment migration stays outside the installable sequence", () => {
   assert.equal(
-    existsSync(resolve(root, "supabase/legacy-migrations/20261020120000_chg00_anonymous_containment.sql")),
+    existsSync(
+      resolve(root, "supabase/legacy-migrations/20261020120000_chg00_anonymous_containment.sql"),
+    ),
     true,
   );
   assert.equal(
@@ -68,8 +90,14 @@ test("database integration suites require an explicit local container target", (
 });
 
 test("first-admin SQL is operator-only, single-use, inactive by default, and confirmation-gated", () => {
-  const createSql = readFileSync(resolve(root, "supabase/bootstrap/first-admin-create.sql"), "utf8");
-  const activateSql = readFileSync(resolve(root, "supabase/bootstrap/first-admin-activate.sql"), "utf8");
+  const createSql = readFileSync(
+    resolve(root, "supabase/bootstrap/first-admin-create.sql"),
+    "utf8",
+  );
+  const activateSql = readFileSync(
+    resolve(root, "supabase/bootstrap/first-admin-activate.sql"),
+    "utf8",
+  );
 
   assert.match(createSql, /pg_advisory_xact_lock/);
   assert.match(createSql, /FROM public\.user_profiles/);

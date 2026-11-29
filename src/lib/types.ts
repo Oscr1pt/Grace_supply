@@ -4,7 +4,7 @@ export type Client = {
   email: string;
   phone: string;
   phoneSecondary?: string;
-  rnc?: string;
+  rnc?: string | null;
   province?: string;
   city?: string;
   address: string;
@@ -56,6 +56,7 @@ export type InventoryItem = {
   costPrice: number;
   price: number;
   quantity: number;
+  taxClassification?: "gravado" | "exento" | "pendiente";
   createdAt: string;
 };
 
@@ -65,17 +66,22 @@ export type SaleLine = {
   name: string;
   unitPrice: number;
   quantity: number;
+  taxClassification?: "gravado" | "exento" | "pendiente";
 };
 
 export type Sale = {
   id: string;
   receiptNo: string;
-  clientId: string;
+  clientId: string | null;
+  clientNameSnapshot?: string | null;
   lines: SaleLine[];
   subtotal: number;
   taxRate: number;
   tax: number;
   total: number;
+  taxPolicyVersion?: string | null;
+  taxCalculationEnabled?: boolean;
+  receiptMode?: "internal";
   paymentType?: "contado" | "credito";
   dueDate?: string;
   createdAt: string;
@@ -98,6 +104,19 @@ export type Purchase = {
   createdAt: string;
   voidedAt?: string;
   voidReason?: string;
+  lineCount?: number;
+  lineSummary?: Array<{ name: string; quantity: number; itemId?: string | null }>;
+};
+
+export type PurchaseHistoryLine = {
+  lineNumber: number;
+  itemId: string | null;
+  skuSnapshot: string | null;
+  nameSnapshot: string;
+  quantity: number;
+  unitCost: number;
+  subtotal: number;
+  restocked: boolean;
 };
 
 export type CreditStatus = "pendiente" | "parcial" | "pagada" | "vencida" | "anulada";
@@ -140,10 +159,11 @@ type CreditPaymentBase = {
   createdAt: string;
 };
 
-export type CreditPayment = CreditPaymentBase & (
-  | { clientCreditId: string; supplierCreditId?: never }
-  | { supplierCreditId: string; clientCreditId?: never }
-);
+export type CreditPayment = CreditPaymentBase &
+  (
+    | { clientCreditId: string; supplierCreditId?: never }
+    | { supplierCreditId: string; clientCreditId?: never }
+  );
 
 export type ExpenseCategory =
   | "nomina"
@@ -187,6 +207,13 @@ export type Settings = {
   businessAddress: string;
   businessPhone: string;
   taxRate: number;
+  taxCalculationEnabled?: boolean;
+  taxPolicyStatus?: "pending" | "approved";
+  taxPricesInclude?: boolean;
+  taxPolicyVersion?: string | null;
+  taxPolicyApprovedAt?: string | null;
+  taxPolicyApprovedBy?: string | null;
+  taxReceiptMode?: "internal";
   currency: "DOP";
   /** Printed label size in millimeters */
   labelWidthMm: number;

@@ -1,185 +1,978 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import { useSupabaseTable, useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
 import type { Sale, SaleLine } from "@/lib/types";
+import { isReceiptPolicyApplicable, receiptPolicyCopy } from "@/lib/receiptPolicy.js";
 import { PageHeader } from "@/components/PageHeader";
+import { SearchableEntitySelect } from "@/components/SearchableEntitySelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { Plus, Ban, Receipt as ReceiptIcon, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import { PersistenceError, userPersistenceMessage } from "@/lib/persistence.js";
-import { getConfirmedBusinessOperation, postBusinessOperation, runFinancialCorrection } from "@/lib/businessOperations";
+import {
+  getConfirmedBusinessOperation,
+  postBusinessOperation,
+  runFinancialCorrection,
+} from "@/lib/businessOperations";
 import { useAuth } from "@/lib/auth";
 import { clampSaleQuantity } from "@/lib/catalog.js";
+import { supabase } from "@/lib/supabase";
+import { deriveSalesPolicyState } from "@/lib/salesPolicy.js";
+import { calculateSaleTax } from "@/lib/salesTaxPolicy.js";
+import { validateSaleDraft } from "@/lib/businessDocumentValidation.js";
+import {
+  clearPendingBusinessOperation,
+  persistPendingBusinessOperation,
+  readPendingBusinessOperation,
+} from "@/lib/pendingBusinessOperation.js";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { HistoryFilterBar } from "@/components/HistoryFilterBar";
+import { HistoryPagination } from "@/components/HistoryPagination";
+import { loadSaleHistoryLines, useSalesHistory } from "@/lib/historyQueries";
+import type { HistoryPeriod } from "@/lib/historyDateRange.js";
 
 export const Route = createFileRoute("/_app/sales")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    new: search.new === "1" ? "1" : undefined,
+  }),
   component: SalesPage,
 });
 
 function SalesPage() {
-  const { data: sales, refresh: refreshSales } = useSupabaseTable<Sale>("sales");
-  const { data: clients } = useSupabaseView("sales_client_lookup");
-  const { data: inventory, refresh: refreshInventory } = useSupabaseView("sales_inventory_lookup");
+  const { new: newSaleIntent } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyPeriod, setHistoryPeriod] = useState<HistoryPeriod>("all");
+  const [historyFrom, setHistoryFrom] = useState("");
+  const [historyTo, setHistoryTo] = useState("");
+  const [historyPageNumber, setHistoryPageNumber] = useState(1);
+  const {
+    records: sales,
+    totalCount: salesTotalCount,
+    refresh: refreshSales,
+    loading: salesLoading,
+    error: salesError,
+    dateError: salesDateError,
+  } = useSalesHistory({
+    search: historySearch,
+    period: historyPeriod,
+    from: historyFrom,
+    to: historyTo,
+    page: historyPageNumber,
+  });
+  const {
+    data: clients,
+    refresh: refreshClients,
+    loading: clientsLoading,
+    loadError: clientsError,
+  } = useSupabaseView("sales_client_lookup");
+  const {
+    data: inventory,
+    refresh: refreshInventory,
+    loading: inventoryLoading,
+    loadError: inventoryError,
+  } = useSupabaseView("sales_inventory_lookup");
   const requestKey = useRef<string | null>(null);
+  const submitLock = useRef(false);
+  const annulLock = useRef(false);
   const [settings] = useSettings();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
+  const canCreateSales = can("sales");
+  const [taxPolicyState, setTaxPolicyState] = useState<
+    "loading" | "unknown" | "blocked" | "unsupported" | "approved"
+  >("loading");
+  const [taxPolicyError, setTaxPolicyError] = useState<string | null>(null);
+  const [taxPolicyConfig, setTaxPolicyConfig] = useState({ enabled: false, rate: 18 });
+  const policyRequest = useRef(0);
+  const [pendingOperationType, setPendingOperationType] = useState<string | null>(null);
+  const [pendingOperationError, setPendingOperationError] = useState<string | null>(null);
   const annulKeys = useRef(new Map<string, string>());
 
   const [open, setOpen] = useState(false);
+  const [customerMode, setCustomerMode] = useState<"registered" | "occasional">("registered");
   const [clientId, setClientId] = useState("");
+  const [walkInName, setWalkInName] = useState("");
   const [lines, setLines] = useState<SaleLine[]>([]);
   const [pickItem, setPickItem] = useState("");
   const [paymentType, setPaymentType] = useState<"contado" | "credito">("contado");
   const [dueDate, setDueDate] = useState<string>("");
   const [viewing, setViewing] = useState<Sale | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const receiptRequest = useRef(0);
+  const receiptController = useRef<AbortController | null>(null);
+  const [annulTarget, setAnnulTarget] = useState<Sale | null>(null);
+  const [annulReason, setAnnulReason] = useState("");
+  const [annulPending, setAnnulPending] = useState(false);
+  const [annulUncertain, setAnnulUncertain] = useState(false);
   const [pending, setPending] = useState(false);
   const [needsReconciliation, setNeedsReconciliation] = useState(false);
+  const [saleValidationErrors, setSaleValidationErrors] = useState<Record<string, string>>({});
+  const newSaleIntentHandled = useRef(false);
 
-  const subtotal = lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
-  const tax = +(subtotal * (settings.taxRate / 100)).toFixed(2);
-  const total = subtotal + tax;
+  const clearNewSaleIntent = useCallback(() => {
+    void navigate({
+      search: (previous) => ({ ...previous, new: undefined }),
+      replace: true,
+    });
+  }, [navigate]);
+
+  const refreshTaxPolicy = useCallback(async () => {
+    const request = ++policyRequest.current;
+    setTaxPolicyState("loading");
+    setTaxPolicyError(null);
+    if (!user?.authUserId) {
+      setTaxPolicyState("unknown");
+      return "unknown" as const;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("sales_posting_status")
+        .select("tax_policy_approved,sales_posting_supported")
+        .maybeSingle();
+      const { data: previewConfig } = await supabase
+        .from("sales_tax_preview_status")
+        .select("tax_calculation_enabled,tax_rate,tax_policy_status")
+        .maybeSingle();
+      const state = deriveSalesPolicyState({ data, error });
+      if (request === policyRequest.current) {
+        if (previewConfig) {
+          setTaxPolicyConfig({
+            enabled: previewConfig.tax_calculation_enabled === true,
+            rate: Number(previewConfig.tax_rate ?? 18),
+          });
+        }
+        setTaxPolicyState(state);
+        if (state === "unknown")
+          setTaxPolicyError(
+            error
+              ? "No se pudo consultar la política tributaria con tus permisos actuales."
+              : "No tienes acceso a la política tributaria; solicita a un administrador que confirme su estado.",
+          );
+      }
+      return state;
+    } catch {
+      if (request === policyRequest.current) {
+        setTaxPolicyState("unknown");
+        setTaxPolicyError(
+          "No se pudo confirmar la política tributaria. Las ventas permanecerán bloqueadas.",
+        );
+      }
+      return "unknown" as const;
+    }
+  }, [user?.authUserId]);
+
+  useEffect(() => {
+    if (!user?.authUserId) return;
+    void refreshTaxPolicy();
+    const onFocus = () => void refreshTaxPolicy();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      policyRequest.current += 1;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refreshTaxPolicy, user?.authUserId]);
+
+  useEffect(() => {
+    if (!user?.authUserId || typeof window === "undefined") return;
+    try {
+      const operation = readPendingBusinessOperation(window.sessionStorage, user.authUserId);
+      if (!operation) return;
+      setPendingOperationType(operation.type);
+      if (operation.type === "financial_annulment" && operation.request.document_type === "sale") {
+        const context = operation.context as { document?: Sale; reason?: string } | undefined;
+        annulKeys.current.set(String(operation.request.document_id), operation.idempotencyKey);
+        if (context?.document) setAnnulTarget(context.document);
+        if (context?.reason) setAnnulReason(context.reason);
+        setAnnulUncertain(true);
+        return;
+      }
+      if (operation.type !== "sale") return;
+      requestKey.current = operation.idempotencyKey;
+      setNeedsReconciliation(true);
+      setOpen(true);
+      if (operation.context && typeof operation.context === "object") {
+        const context = operation.context as {
+          customerMode?: "registered" | "occasional";
+          clientId?: string;
+          walkInName?: string;
+          lines?: SaleLine[];
+          paymentType?: "contado" | "credito";
+          dueDate?: string;
+        };
+        if (context.customerMode) setCustomerMode(context.customerMode);
+        if (context.clientId) setClientId(context.clientId);
+        if (context.walkInName) setWalkInName(context.walkInName);
+        if (Array.isArray(context.lines)) setLines(context.lines);
+        if (context.paymentType) setPaymentType(context.paymentType);
+        if (context.dueDate) setDueDate(context.dueDate);
+      }
+    } catch (error) {
+      setPendingOperationType("unreadable");
+      setNeedsReconciliation(true);
+      setTaxPolicyError(
+        error instanceof Error
+          ? error.message
+          : "Existe una operación financiera pendiente que requiere revisión.",
+      );
+    }
+  }, [user?.authUserId]);
+
+  useEffect(() => {
+    if (newSaleIntent !== "1") {
+      newSaleIntentHandled.current = false;
+      return;
+    }
+    if (newSaleIntentHandled.current || !user?.authUserId || taxPolicyState === "loading") return;
+
+    newSaleIntentHandled.current = true;
+    clearNewSaleIntent();
+    if (!canCreateSales) {
+      toast.error("Tu cuenta no tiene permiso para registrar ventas.");
+      return;
+    }
+    if (pendingOperationType) {
+      toast.error("Resuelve la operación pendiente antes de iniciar otra venta.");
+      return;
+    }
+    if (taxPolicyState !== "approved") {
+      toast.error("La política tributaria vigente no permite iniciar una venta.");
+      return;
+    }
+    setOpen(true);
+  }, [
+    canCreateSales,
+    clearNewSaleIntent,
+    newSaleIntent,
+    pendingOperationType,
+    taxPolicyState,
+    user?.authUserId,
+  ]);
+
+  const saleTaxPreview = calculateSaleTax(
+    lines.map((line) => ({
+      ...line,
+      taxClassification: line.taxClassification ?? "pendiente",
+    })),
+    {
+      enabled: taxPolicyConfig.enabled,
+      rate: taxPolicyConfig.rate,
+      pricesInclude: settings.taxPricesInclude === true,
+      status: taxPolicyState === "approved" ? "approved" : "pending",
+    },
+  );
+  const subtotal = saleTaxPreview.subtotal;
+  const tax = saleTaxPreview.tax;
+  const total = saleTaxPreview.total;
 
   const addLine = () => {
     const item = inventory.find((i) => i.id === pickItem);
     if (!item) return;
-    if (item.quantity < 1) { toast.error("Sin existencia"); return; }
+    if (item.quantity < 1) {
+      toast.error("Este artículo activo no tiene existencia disponible.");
+      return;
+    }
     const existing = lines.find((l) => l.itemId === item.id);
     if (existing) {
-      if (existing.quantity >= item.quantity) { toast.error("La cantidad supera la existencia disponible"); return; }
-      setLines(lines.map((l) => l.itemId === item.id ? { ...l, quantity: l.quantity + 1 } : l));
+      if (existing.quantity >= item.quantity) {
+        toast.error("La cantidad supera la existencia disponible");
+        return;
+      }
+      setLines(lines.map((l) => (l.itemId === item.id ? { ...l, quantity: l.quantity + 1 } : l)));
     } else {
-      setLines([...lines, { itemId: item.id, sku: item.sku, name: item.name, unitPrice: item.price, quantity: 1 }]);
+      setLines([
+        ...lines,
+        {
+          itemId: item.id,
+          sku: item.sku,
+          name: item.name,
+          unitPrice: item.price,
+          quantity: 1,
+          taxClassification: item.tax_classification ?? "pendiente",
+        },
+      ]);
     }
     setPickItem("");
+    setSaleValidationErrors({});
   };
 
-  const removeLine = (id: string) => setLines(lines.filter((l) => l.itemId !== id));
+  const removeLine = (id: string) => {
+    setLines(lines.filter((l) => l.itemId !== id));
+    setSaleValidationErrors({});
+  };
   const setQty = (id: string, requested: number) => {
     const product = inventory.find((item) => item.id === id);
     const available = product?.quantity ?? 0;
-    const quantity = clampSaleQuantity(requested, available);
-    if (requested > available) toast.error("La cantidad no puede superar la existencia disponible");
-    setLines(lines.map((line) => line.itemId === id && quantity > 0 ? { ...line, quantity } : line));
+    if (!Number.isSafeInteger(requested) || requested < 1) {
+      toast.error("La cantidad debe ser un número entero mayor que cero.");
+      return;
+    }
+    if (requested > available) {
+      toast.error(
+        `La cantidad no puede superar ${available} unidad${available === 1 ? "" : "es"} disponible${available === 1 ? "" : "s"}.`,
+      );
+      return;
+    }
+    setLines(
+      lines.map((line) =>
+        line.itemId === id ? { ...line, quantity: clampSaleQuantity(requested, available) } : line,
+      ),
+    );
+    setSaleValidationErrors({});
   };
 
   const reset = () => {
+    setCustomerMode("registered");
     setClientId("");
+    setWalkInName("");
     setLines([]);
     setPickItem("");
     setPaymentType("contado");
     setDueDate("");
+    setSaleValidationErrors({});
+  };
+
+  const changeCustomerMode = (nextMode: "registered" | "occasional") => {
+    setCustomerMode(nextMode);
+    setClientId("");
+    setWalkInName("");
+    if (nextMode === "occasional" && paymentType === "credito") {
+      setPaymentType("contado");
+      setDueDate("");
+    }
+    setSaleValidationErrors({});
   };
 
   const save = async () => {
-    if (pending || needsReconciliation) return;
-    if (!clientId) { toast.error("Selecciona un cliente"); return; }
-    if (lines.length === 0) { toast.error("Agrega al menos un producto"); return; }
+    if (submitLock.current || pending || needsReconciliation || pendingOperationType) return;
+    if (!canCreateSales) {
+      toast.error("Tu cuenta no tiene permiso para registrar ventas.");
+      return;
+    }
+    const errors = validateSaleDraft({
+      customerMode,
+      clientId,
+      walkInName,
+      clients,
+      lines,
+      inventory,
+      paymentType,
+      dueDate,
+    });
+    setSaleValidationErrors(errors);
+    if (Object.keys(errors).length) {
+      toast.error(Object.values(errors)[0]);
+      return;
+    }
+    if (taxPolicyConfig.enabled && lines.some((line) => line.taxClassification === "pendiente")) {
+      const message =
+        "Clasifica todos los productos como Gravado o Exento antes de vender con ITBIS activo.";
+      setSaleValidationErrors({ lines: message });
+      toast.error(message);
+      return;
+    }
+    if (!user?.authUserId) {
+      toast.error("La sesión no está confirmada. Inicia sesión antes de registrar la venta.");
+      return;
+    }
+    submitLock.current = true;
     setPending(true);
-    const idempotencyKey = requestKey.current ?? globalThis.crypto.randomUUID();
-    requestKey.current = idempotencyKey;
+    let idempotencyKey: string | null = null;
     try {
-      const result = await postBusinessOperation("sale", {
-        idempotency_key: idempotencyKey, client_id: clientId, payment_type: paymentType,
+      if ((await refreshTaxPolicy()) !== "approved") {
+        toast.error(
+          "La política tributaria no está aprobada o no se puede confirmar. No se registró la venta.",
+        );
+        return;
+      }
+      idempotencyKey = requestKey.current ?? globalThis.crypto.randomUUID();
+      requestKey.current = idempotencyKey;
+      const request = {
+        idempotency_key: idempotencyKey,
+        client_id: customerMode === "registered" ? clientId : null,
+        walk_in_name: customerMode === "occasional" ? walkInName.trim() : null,
+        payment_type: paymentType,
         due_date: paymentType === "credito" ? dueDate || null : null,
-        lines: lines.map((line) => ({ item_id: line.itemId, quantity: line.quantity, expected_unit_price: line.unitPrice.toFixed(2) })),
+        lines: lines.map((line) => ({
+          item_id: line.itemId,
+          quantity: line.quantity,
+          expected_unit_price: line.unitPrice.toFixed(2),
+        })),
+      };
+      if (typeof window === "undefined")
+        throw new Error("No se puede conservar la operación pendiente en este entorno.");
+      persistPendingBusinessOperation(window.sessionStorage, user.authUserId, {
+        type: "sale",
+        idempotencyKey,
+        request,
+        context: { customerMode, clientId, walkInName, paymentType, dueDate, lines },
       });
+      setPendingOperationType("sale");
+      const result = await postBusinessOperation("sale", request);
+      clearPendingBusinessOperation(window.sessionStorage, user.authUserId, idempotencyKey);
       requestKey.current = null;
-      const sale: Sale = { id: String(result.sale_id), receiptNo: String(result.receipt_no), clientId, lines,
-        subtotal: Number(result.subtotal), taxRate: Number(result.tax_rate ?? 0), tax: Number(result.tax), total: Number(result.total),
-        paymentType, dueDate: paymentType === "credito" ? dueDate : undefined, createdAt: new Date().toISOString() };
+      setPendingOperationType(null);
+      const savedLines = Array.isArray(result.lines)
+        ? (result.lines as Array<Record<string, unknown>>)
+        : [];
+      const sale: Sale = {
+        id: String(result.sale_id),
+        receiptNo: String(result.receipt_no),
+        clientId: typeof result.client_id === "string" ? result.client_id : null,
+        clientNameSnapshot:
+          typeof result.client_name_snapshot === "string" ? result.client_name_snapshot : null,
+        lines: savedLines.map((line) => ({
+          itemId: String(line.item_id),
+          sku: String(line.sku),
+          name: String(line.name),
+          unitPrice: Number(line.unit_price),
+          quantity: Number(line.quantity),
+          taxClassification:
+            line.tax_classification === "gravado" ||
+            line.tax_classification === "exento" ||
+            line.tax_classification === "pendiente"
+              ? line.tax_classification
+              : undefined,
+        })),
+        subtotal: Number(result.subtotal),
+        taxRate: Number(result.tax_rate ?? 0),
+        tax: Number(result.tax),
+        total: Number(result.total),
+        paymentType: result.payment_type === "credito" ? "credito" : "contado",
+        dueDate: typeof result.due_date === "string" ? result.due_date : undefined,
+        createdAt:
+          typeof result.created_at === "string" ? result.created_at : new Date().toISOString(),
+      };
       void refreshSales();
       void refreshInventory();
-      toast.success(paymentType === "credito" ? "Venta y cuenta por cobrar confirmadas" : "Venta confirmada");
-      setOpen(false); reset(); setViewing(sale);
+      toast.success(
+        paymentType === "credito" ? "Venta y cuenta por cobrar confirmadas" : "Venta confirmada",
+      );
+      setOpen(false);
+      reset();
+      setReceiptLoading(false);
+      setReceiptError(null);
+      setViewing(sale);
     } catch (e) {
       const uncertain = e instanceof PersistenceError && e.kind === "uncertain";
-      if (uncertain) setNeedsReconciliation(true); else requestKey.current = null;
+      if (uncertain) {
+        setNeedsReconciliation(true);
+        setPendingOperationType("sale");
+      } else {
+        if (idempotencyKey && typeof window !== "undefined" && user?.authUserId)
+          clearPendingBusinessOperation(window.sessionStorage, user.authUserId, idempotencyKey);
+        requestKey.current = null;
+        setPendingOperationType(null);
+      }
       toast.error(userPersistenceMessage(e));
-    } finally { setPending(false); }
+    } finally {
+      submitLock.current = false;
+      setPending(false);
+    }
   };
 
   const reconcileSale = async () => {
     const key = requestKey.current;
-    if (!key || pending) return;
+    if (!key || pending || !user?.authUserId || pendingOperationType !== "sale") return;
     setPending(true);
     try {
       const result = await getConfirmedBusinessOperation("sale", key);
-      if (!result) { toast.error("La operación todavía no aparece confirmada. Conserva este formulario y vuelve a consultar."); return; }
-      const savedLines = Array.isArray(result.lines) ? result.lines as Array<Record<string, unknown>> : [];
+      if (!result) {
+        toast.error(
+          "La operación todavía no aparece confirmada. Conserva este formulario y vuelve a consultar.",
+        );
+        return;
+      }
+      const savedLines = Array.isArray(result.lines)
+        ? (result.lines as Array<Record<string, unknown>>)
+        : [];
       const sale: Sale = {
-        id: String(result.sale_id), receiptNo: String(result.receipt_no), clientId: String(result.client_id),
+        id: String(result.sale_id),
+        receiptNo: String(result.receipt_no),
+        clientId: typeof result.client_id === "string" ? result.client_id : null,
+        clientNameSnapshot:
+          typeof result.client_name_snapshot === "string" ? result.client_name_snapshot : null,
         lines: savedLines.map((line) => ({
-          itemId: String(line.item_id), sku: String(line.sku), name: String(line.name),
-          unitPrice: Number(line.unit_price), quantity: Number(line.quantity),
+          itemId: String(line.item_id),
+          sku: String(line.sku),
+          name: String(line.name),
+          unitPrice: Number(line.unit_price),
+          quantity: Number(line.quantity),
         })),
-        subtotal: Number(result.subtotal), taxRate: Number(result.tax_rate), tax: Number(result.tax), total: Number(result.total),
+        subtotal: Number(result.subtotal),
+        taxRate: Number(result.tax_rate),
+        tax: Number(result.tax),
+        total: Number(result.total),
         paymentType: result.payment_type === "credito" ? "credito" : "contado",
         dueDate: typeof result.due_date === "string" ? result.due_date : undefined,
-        createdAt: new Date().toISOString(),
+        createdAt:
+          typeof result.created_at === "string" ? result.created_at : new Date().toISOString(),
       };
-      requestKey.current = null; setNeedsReconciliation(false);
-      void refreshSales(); void refreshInventory();
-      toast.success("Venta confirmada y reconciliada"); setOpen(false); reset(); setViewing(sale);
+      clearPendingBusinessOperation(window.sessionStorage, user.authUserId, key);
+      requestKey.current = null;
+      setNeedsReconciliation(false);
+      setPendingOperationType(null);
+      void refreshSales();
+      void refreshInventory();
+      toast.success("Venta confirmada y reconciliada");
+      setOpen(false);
+      reset();
+      setReceiptLoading(false);
+      setReceiptError(null);
+      setViewing(sale);
     } catch (error) {
       toast.error(userPersistenceMessage(error));
-    } finally { setPending(false); }
+    } finally {
+      setPending(false);
+    }
   };
 
-  const remove = async (id: string) => {
-    if (user?.role !== "admin") { toast.error("Solo un administrador activo puede anular ventas."); return; }
-    const reason = window.prompt("Motivo obligatorio para anular esta venta:");
-    if (!reason?.trim()) { toast.error("La anulación requiere un motivo."); return; }
+  const confirmAnnulment = async () => {
+    const document = annulTarget;
+    const reason = annulReason.trim();
+    if (
+      !document ||
+      annulLock.current ||
+      annulPending ||
+      pendingOperationType ||
+      user?.role !== "admin"
+    )
+      return;
+    if (!reason || reason.length > 500) {
+      toast.error("Escribe un motivo de 1 a 500 caracteres.");
+      return;
+    }
+    if (!user.authUserId) {
+      toast.error("La sesión no está confirmada.");
+      return;
+    }
+    const key = annulKeys.current.get(document.id) ?? globalThis.crypto.randomUUID();
+    annulKeys.current.set(document.id, key);
+    const request = {
+      idempotency_key: key,
+      document_type: "sale",
+      document_id: document.id,
+      reason,
+    };
+    annulLock.current = true;
+    setAnnulPending(true);
     try {
-      const key = annulKeys.current.get(id) ?? globalThis.crypto.randomUUID();
-      annulKeys.current.set(id, key);
-      await runFinancialCorrection("financial_annulment", { idempotency_key: key, document_type: "sale", document_id: id, reason: reason.trim() });
-      annulKeys.current.delete(id);
-      void refreshSales(); void refreshInventory();
-      toast.success("Venta anulada con compensación persistida");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Error al eliminar");
+      persistPendingBusinessOperation(window.sessionStorage, user.authUserId, {
+        type: "financial_annulment",
+        idempotencyKey: key,
+        request,
+        context: { documentType: "sale", documentId: document.id, reason, document },
+      });
+      setPendingOperationType("financial_annulment");
+      await runFinancialCorrection("financial_annulment", request);
+      clearPendingBusinessOperation(window.sessionStorage, user.authUserId, key);
+      annulKeys.current.delete(document.id);
+      setPendingOperationType(null);
+      setAnnulTarget(null);
+      setAnnulReason("");
+      setAnnulUncertain(false);
+      void refreshSales();
+      void refreshInventory();
+      toast.success("Venta anulada con compensación persistida.");
+    } catch (error) {
+      const uncertain = error instanceof PersistenceError && error.kind === "uncertain";
+      setAnnulUncertain(uncertain);
+      if (!uncertain) {
+        clearPendingBusinessOperation(window.sessionStorage, user.authUserId, key);
+        annulKeys.current.delete(document.id);
+        setPendingOperationType(null);
+      }
+      toast.error(userPersistenceMessage(error));
+    } finally {
+      annulLock.current = false;
+      setAnnulPending(false);
+    }
+  };
+
+  const reconcileAnnulment = async () => {
+    const document = annulTarget;
+    const key = document ? annulKeys.current.get(document.id) : null;
+    if (!document || !key || !user?.authUserId || annulPending) return;
+    setAnnulPending(true);
+    try {
+      const result = await getConfirmedBusinessOperation("financial_annulment", key);
+      if (!result) {
+        toast.error(
+          "La anulación todavía no aparece confirmada. Conserva el motivo y vuelve a consultar.",
+        );
+        return;
+      }
+      clearPendingBusinessOperation(window.sessionStorage, user.authUserId, key);
+      annulKeys.current.delete(document.id);
+      setPendingOperationType(null);
+      setAnnulTarget(null);
+      setAnnulReason("");
+      setAnnulUncertain(false);
+      void refreshSales();
+      void refreshInventory();
+      toast.success("Anulación confirmada y reconciliada.");
+    } catch (error) {
+      toast.error(userPersistenceMessage(error));
+    } finally {
+      setAnnulPending(false);
     }
   };
 
   const clientName = (id: string) => clients.find((c) => c.id === id)?.name || "—";
+  const historyHasFilters = Boolean(
+    historySearch || historyPeriod !== "all" || historyFrom || historyTo,
+  );
+  const salesPageCount = Math.max(1, Math.ceil(salesTotalCount / 25));
+
+  const commitHistorySearch = useCallback((value: string) => {
+    setHistorySearch(value);
+    setHistoryPageNumber(1);
+  }, []);
+  const changeHistoryPeriod = useCallback((value: HistoryPeriod) => {
+    setHistoryPeriod(value);
+    setHistoryPageNumber(1);
+    if (value !== "custom") {
+      setHistoryFrom("");
+      setHistoryTo("");
+    }
+  }, []);
+  const clearHistoryFilters = useCallback(() => {
+    setHistorySearch("");
+    setHistoryPeriod("all");
+    setHistoryFrom("");
+    setHistoryTo("");
+    setHistoryPageNumber(1);
+  }, []);
+
+  useEffect(() => {
+    if (!salesLoading && historyPageNumber > salesPageCount) {
+      setHistoryPageNumber(salesPageCount);
+    }
+  }, [historyPageNumber, salesLoading, salesPageCount]);
+
+  const openReceipt = useCallback(async (sale: Sale) => {
+    receiptController.current?.abort();
+    const requestId = ++receiptRequest.current;
+    setReceiptError(null);
+    if (sale.lines.length > 0) {
+      setReceiptLoading(false);
+      setViewing(sale);
+      return;
+    }
+    const controller = new AbortController();
+    receiptController.current = controller;
+    setViewing({ ...sale, lines: [] });
+    setReceiptLoading(true);
+    try {
+      const lines = await loadSaleHistoryLines(sale.id, controller.signal);
+      if (requestId === receiptRequest.current && !controller.signal.aborted) {
+        setViewing((current) => (current?.id === sale.id ? { ...sale, lines } : current));
+      }
+    } catch {
+      if (requestId === receiptRequest.current && !controller.signal.aborted) {
+        setReceiptError(
+          "No se pudieron cargar los detalles del recibo. Puedes volver a intentarlo.",
+        );
+      }
+    } finally {
+      if (requestId === receiptRequest.current && !controller.signal.aborted) {
+        setReceiptLoading(false);
+      }
+    }
+  }, []);
+
+  const closeReceipt = useCallback(() => {
+    receiptRequest.current += 1;
+    receiptController.current?.abort();
+    receiptController.current = null;
+    setViewing(null);
+    setReceiptLoading(false);
+    setReceiptError(null);
+  }, []);
+
+  const retryReceipt = useCallback(() => {
+    if (viewing) void openReceipt(viewing);
+  }, [openReceipt, viewing]);
 
   return (
     <div>
+      {taxPolicyState !== "approved" && (
+        <Alert
+          variant={
+            taxPolicyState === "blocked" || taxPolicyState === "unsupported"
+              ? "destructive"
+              : "default"
+          }
+          className="mb-4"
+        >
+          <AlertTitle>
+            {taxPolicyState === "loading"
+              ? "Comprobando política tributaria"
+              : taxPolicyState === "blocked"
+                ? "Ventas bloqueadas"
+                : taxPolicyState === "unsupported"
+                  ? "Configuración tributaria no disponible para ventas"
+                  : "No se puede confirmar la política tributaria"}
+          </AlertTitle>
+          <AlertDescription>
+            {taxPolicyState === "loading"
+              ? "Se verificará el estado vigente antes de habilitar la creación de ventas."
+              : taxPolicyState === "blocked"
+                ? "La política tributaria y sus parámetros requieren aprobación. No se pueden contabilizar ventas hasta que un administrador confirme la aprobación."
+                : taxPolicyState === "unsupported"
+                  ? "La configuración vigente requiere un cálculo tributario que todavía no forma parte del flujo autorizado. No se contabilizan ventas."
+                  : taxPolicyError ||
+                    "Solicita a un administrador que revise los permisos y confirme el estado vigente."}
+            {taxPolicyState === "unknown" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-2"
+                onClick={() => void refreshTaxPolicy()}
+              >
+                Reintentar
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {pendingOperationType && pendingOperationType !== "sale" && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTitle>Hay otra operación pendiente</AlertTitle>
+          <AlertDescription>
+            Resuelve o reconcilia la operación {pendingOperationType} desde su pantalla antes de
+            iniciar otra operación financiera.
+          </AlertDescription>
+        </Alert>
+      )}
+      {pendingOperationError && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTitle>Revisión necesaria</AlertTitle>
+          <AlertDescription>{pendingOperationError}</AlertDescription>
+        </Alert>
+      )}
       <PageHeader
         title="Ventas"
         description="Emite recibos, controla ingresos y registra ventas a contado o crédito."
         actions={
-          <Dialog open={open} onOpenChange={(o) => { if (!o && needsReconciliation) return; setOpen(o); if (!o) reset(); }}>
-            <DialogTrigger asChild>
-              <Button className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0">
-                <Plus className="h-4 w-4 mr-1.5" /> Nueva venta
-              </Button>
-            </DialogTrigger>
+          <Dialog
+            open={open}
+            onOpenChange={(o) => {
+              if (!o && (needsReconciliation || pending || pendingOperationType === "sale")) return;
+              if (o && !canCreateSales) return;
+              if (o && taxPolicyState !== "approved") return;
+              setOpen(o);
+              if (!o) clearNewSaleIntent();
+            }}
+          >
+            {canCreateSales && (
+              <DialogTrigger asChild>
+                <Button
+                  disabled={taxPolicyState !== "approved" || Boolean(pendingOperationType)}
+                  className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                >
+                  <Plus className="h-4 w-4 mr-1.5" />{" "}
+                  {taxPolicyState === "approved" ? "Nueva venta" : "Ventas no disponibles"}
+                </Button>
+              </DialogTrigger>
+            )}
             <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader><DialogTitle>Nueva venta</DialogTitle></DialogHeader>
+              <DialogHeader>
+                <DialogTitle>Nueva venta</DialogTitle>
+              </DialogHeader>
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
+                {Object.keys(saleValidationErrors).length > 0 && (
+                  <Alert variant="destructive">
+                    <AlertTitle>Revisa los datos de la venta</AlertTitle>
+                    <AlertDescription>
+                      {Object.values(saleValidationErrors).map((message) => (
+                        <p key={message}>{message}</p>
+                      ))}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {(clientsError || inventoryError) && (
+                  <Alert variant="destructive">
+                    <AlertTitle>No se pudo cargar la información necesaria</AlertTitle>
+                    <AlertDescription>
+                      {clientsError || inventoryError}
+                      <div className="mt-2 flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => void refreshClients()}>
+                          Reintentar clientes
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => void refreshInventory()}>
+                          Reintentar artículos
+                        </Button>
+                      </div>
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {clientsLoading && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Cargando clientes autorizados…
+                  </p>
+                )}
+                {inventoryLoading && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Cargando artículos activos y existencias…
+                  </p>
+                )}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label>Cliente</Label>
-                    <Select value={clientId} onValueChange={setClientId}>
-                      <SelectTrigger><SelectValue placeholder={clients.length ? "Elige un cliente" : "Agrega primero un cliente"} /></SelectTrigger>
-                      <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                    <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
+                    <Select
+                      value={customerMode}
+                      onValueChange={(value) =>
+                        changeCustomerMode(value as "registered" | "occasional")
+                      }
+                    >
+                      <SelectTrigger id="sale-customer-mode">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="registered">Cliente registrado</SelectItem>
+                        <SelectItem value="occasional">Cliente ocasional</SelectItem>
+                      </SelectContent>
                     </Select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label>Método de Pago</Label>
-                    <Select value={paymentType} onValueChange={(v) => setPaymentType(v as "contado" | "credito")}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="contado">Contado (Inmediato)</SelectItem>
-                        <SelectItem value="credito">Crédito (Genera Deuda)</SelectItem>
-                      </SelectContent>
-                    </Select>
+                  {customerMode === "registered" ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sale-client">Cliente activo</Label>
+                      <SearchableEntitySelect
+                        id="sale-client"
+                        options={clients.filter((client) => client.status === "activo")}
+                        value={clientId}
+                        onValueChange={(nextClientId) => {
+                          setClientId(nextClientId);
+                          setSaleValidationErrors({});
+                        }}
+                        getOptionValue={(client) => client.id}
+                        getSearchFields={(client) => [client.name, client.id]}
+                        renderOption={(client) => (
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate">{client.name}</span>
+                            <span className="truncate text-xs text-muted-foreground">
+                              ID {client.id.slice(0, 8)}
+                            </span>
+                          </span>
+                        )}
+                        renderValue={(client) => client.name}
+                        placeholder={
+                          clients.some((client) => client.status === "activo")
+                            ? "Elige un cliente"
+                            : "No hay clientes disponibles"
+                        }
+                        searchPlaceholder="Buscar por nombre o ID…"
+                        emptyMessage="No se encontraron clientes activos."
+                        aria-invalid={Boolean(saleValidationErrors.clientId)}
+                        aria-describedby={
+                          saleValidationErrors.clientId ? "sale-client-error" : undefined
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        El UUID identifica al cliente aunque haya nombres iguales.
+                      </p>
+                      {saleValidationErrors.clientId && (
+                        <p id="sale-client-error" role="alert" className="text-xs text-destructive">
+                          {saleValidationErrors.clientId}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sale-walk-in-name">Nombre del cliente ocasional</Label>
+                      <Input
+                        id="sale-walk-in-name"
+                        value={walkInName}
+                        maxLength={160}
+                        autoComplete="name"
+                        aria-invalid={Boolean(saleValidationErrors.walkInName)}
+                        aria-describedby={
+                          saleValidationErrors.walkInName
+                            ? "sale-walk-in-name-error"
+                            : "sale-walk-in-name-help"
+                        }
+                        onChange={(event) => {
+                          setWalkInName(event.target.value);
+                          setSaleValidationErrors({});
+                        }}
+                      />
+                      <p id="sale-walk-in-name-help" className="text-xs text-muted-foreground">
+                        El nombre se conserva en esta venta y no crea una ficha en Clientes.
+                      </p>
+                      {saleValidationErrors.walkInName && (
+                        <p
+                          id="sale-walk-in-name-error"
+                          role="alert"
+                          className="text-xs text-destructive"
+                        >
+                          {saleValidationErrors.walkInName}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label
+                      htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}
+                    >
+                      Método de pago
+                    </Label>
+                    {customerMode === "registered" ? (
+                      <Select
+                        value={paymentType}
+                        onValueChange={(value) => {
+                          setPaymentType(value as "contado" | "credito");
+                          setSaleValidationErrors({});
+                        }}
+                      >
+                        <SelectTrigger id="sale-payment-type">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="contado">Contado (Inmediato)</SelectItem>
+                          <SelectItem value="credito">Crédito (Genera Deuda)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <p
+                        id="sale-payment-type"
+                        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
+                      >
+                        Contado (Inmediato)
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      {customerMode === "registered"
+                        ? "El crédito requiere un cliente registrado y activo."
+                        : "Las ventas a clientes ocasionales solo se permiten al contado."}
+                    </p>
+                    {saleValidationErrors.paymentType && (
+                      <p role="alert" className="text-xs text-destructive">
+                        {saleValidationErrors.paymentType}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -189,68 +982,201 @@ function SalesPage() {
                       Venta a Crédito — Cuenta por Cobrar
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Fecha de vencimiento (opcional)</Label>
-                      <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-9" />
+                      <Label htmlFor="sale-due-date" className="text-xs">
+                        Fecha de vencimiento (opcional)
+                      </Label>
+                      <Input
+                        id="sale-due-date"
+                        type="date"
+                        aria-invalid={Boolean(saleValidationErrors.dueDate)}
+                        aria-describedby="sale-due-date-error"
+                        value={dueDate}
+                        onChange={(e) => {
+                          setDueDate(e.target.value);
+                          setSaleValidationErrors({});
+                        }}
+                        className="h-9"
+                      />
+                      {saleValidationErrors.dueDate && (
+                        <p
+                          id="sale-due-date-error"
+                          role="alert"
+                          className="text-xs text-destructive"
+                        >
+                          {saleValidationErrors.dueDate}
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
 
                 <div className="rounded-md border border-border">
                   <div className="p-3 flex gap-2 border-b border-border bg-muted/30">
-                    <Select value={pickItem} onValueChange={setPickItem}>
-                      <SelectTrigger className="flex-1"><SelectValue placeholder="Selecciona producto para agregar" /></SelectTrigger>
-                      <SelectContent>
-                        {inventory.filter((i) => i.quantity > 0).map((i) => (
-                          <SelectItem key={i.id} value={i.id}>{i.sku} — {i.name} ({fmtMoney(i.price, settings.currency)})</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button onClick={addLine} disabled={!pickItem} className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"><Plus /> Agregar</Button>
+                    <SearchableEntitySelect
+                      options={inventory}
+                      value={pickItem}
+                      onValueChange={setPickItem}
+                      getOptionValue={(item) => item.id}
+                      getSearchFields={(item) => [item.name, item.sku, item.id]}
+                      isOptionDisabled={(item) => Number(item.quantity) < 1}
+                      renderOption={(item) => (
+                        <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">{item.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {item.sku} · ID {item.id.slice(0, 8)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {Number(item.quantity) > 0
+                              ? `${item.quantity} disponibles`
+                              : "Sin existencia"}
+                            {" · "}
+                            {fmtMoney(item.price, settings.currency)}
+                          </span>
+                        </span>
+                      )}
+                      renderValue={(item) => `${item.sku} — ${item.name}`}
+                      placeholder="Selecciona producto para agregar"
+                      searchPlaceholder="Buscar por nombre, SKU o código…"
+                      emptyMessage="No se encontraron productos."
+                      className="flex-1"
+                    />
+                    <Button
+                      onClick={addLine}
+                      disabled={!pickItem}
+                      className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                    >
+                      <Plus /> Agregar
+                    </Button>
                   </div>
                   {lines.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-muted-foreground">Sin productos agregados.</div>
+                    <div className="p-8 text-center text-sm text-muted-foreground">
+                      {inventory.length === 0
+                        ? "No hay artículos activos disponibles para vender."
+                        : "Sin artículos agregados."}
+                    </div>
                   ) : (
-                    <table className="w-full text-sm">
-                      <thead className="text-xs uppercase tracking-wider text-muted-foreground">
-                        <tr>
-                          <th className="text-left px-3 py-2">Producto</th>
-                          <th className="text-right px-3 py-2 w-24">Precio</th>
-                          <th className="text-right px-3 py-2 w-20">Cant.</th>
-                          <th className="text-right px-3 py-2 w-28">Total</th>
-                          <th className="px-3 py-2 w-10"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {lines.map((l) => (
-                          <tr key={l.itemId} className="border-t border-border">
-                            <td className="px-3 py-2"><div className="font-medium">{l.name}</div><div className="text-xs text-muted-foreground font-mono">{l.sku}</div></td>
-                            <td className="px-3 py-2 text-right font-mono">{fmtMoney(l.unitPrice, settings.currency)}</td>
-                            <td className="px-3 py-2 text-right">
-                          <Input type="number" min={1} max={inventory.find((item) => item.id === l.itemId)?.quantity ?? 1} value={l.quantity} onChange={(e) => setQty(l.itemId, +e.target.value)} className="h-8 w-16 ml-auto text-right" aria-label={`Cantidad de ${l.name}`} />
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono">{fmtMoney(l.unitPrice * l.quantity, settings.currency)}</td>
-                            <td className="px-3 py-2"><Button size="icon" variant="ghost" onClick={() => removeLine(l.itemId)}><X className="h-4 w-4" /></Button></td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[600px] text-sm">
+                        <thead className="text-xs uppercase tracking-wider text-muted-foreground">
+                          <tr>
+                            <th className="text-left px-3 py-2">Producto</th>
+                            <th className="text-right px-3 py-2 w-24">Precio</th>
+                            <th className="text-right px-3 py-2 w-20">Cant.</th>
+                            <th className="text-right px-3 py-2 w-28">Total</th>
+                            <th className="px-3 py-2 w-10"></th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {lines.map((l) => (
+                            <tr key={l.itemId} className="border-t border-border">
+                              <td className="px-3 py-2">
+                                <div className="font-medium">{l.name}</div>
+                                <div className="text-xs text-muted-foreground font-mono">
+                                  {l.sku}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {fmtMoney(l.unitPrice, settings.currency)}
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  max={
+                                    inventory.find((item) => item.id === l.itemId)?.quantity ?? 1
+                                  }
+                                  value={l.quantity}
+                                  onChange={(e) => setQty(l.itemId, +e.target.value)}
+                                  className="h-8 w-16 ml-auto text-right"
+                                  aria-label={`Cantidad de ${l.name}`}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
+                              </td>
+                              <td className="px-3 py-2">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  aria-label={`Quitar ${l.name}`}
+                                  onClick={() => removeLine(l.itemId)}
+                                >
+                                  <X className="h-4 w-4" />
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </div>
 
-                <div className="ml-auto w-64 space-y-1 text-sm">
+                {saleValidationErrors.lines && (
+                  <p role="alert" className="px-3 pb-3 text-xs text-destructive">
+                    {saleValidationErrors.lines}
+                  </p>
+                )}
+                <div className="ml-auto w-full sm:w-64 space-y-1 text-sm">
                   <Row label="Subtotal" value={fmtMoney(subtotal, settings.currency)} />
-                  <Row label={`Impuesto (${settings.taxRate}%)`} value={fmtMoney(tax, settings.currency)} />
+                  <Row
+                    label={`ITBIS (${taxPolicyConfig.enabled ? taxPolicyConfig.rate : 0}%)`}
+                    value={fmtMoney(tax, settings.currency)}
+                  />
                   <div className="h-px bg-border my-1" />
                   <Row label="Estimado" value={fmtMoney(total, settings.currency)} bold />
-                  <p className="text-xs text-muted-foreground">El servidor calculará y confirmará el importe antes de registrar la venta.</p>
+                  {taxPolicyConfig.enabled &&
+                    lines.some((line) => line.taxClassification === "pendiente") && (
+                      <p className="text-xs text-destructive" role="alert">
+                        Hay productos pendientes de clasificación. Clasifícalos antes de confirmar.
+                      </p>
+                    )}
+                  <p className="text-xs text-muted-foreground">
+                    El servidor calculará y confirmará el importe antes de registrar la venta.
+                  </p>
                 </div>
               </div>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setOpen(false)} disabled={pending || needsReconciliation}>Cancelar</Button>
-                <p role="status" className="mr-auto text-sm text-muted-foreground">Venta, stock y crédito se confirman en una operación.</p>
-                {needsReconciliation && <p role="alert" className="text-sm text-destructive">No se recibió confirmación. No repitas la venta; consulta el resultado con la misma clave.</p>}
-                {needsReconciliation && <Button variant="outline" onClick={reconcileSale} disabled={pending}>Consultar operación</Button>}
-                <Button onClick={save} disabled={pending || needsReconciliation} className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setOpen(false);
+                    reset();
+                  }}
+                  disabled={pending || needsReconciliation}
+                >
+                  Cancelar
+                </Button>
+                <p role="status" className="mr-auto text-sm text-muted-foreground">
+                  Venta, stock y crédito se confirman en una operación.
+                </p>
+                {needsReconciliation && (
+                  <p role="alert" className="text-sm text-destructive">
+                    No se recibió confirmación. No repitas la venta; consulta el resultado con la
+                    misma clave.
+                  </p>
+                )}
+                {needsReconciliation && (
+                  <Button variant="outline" onClick={reconcileSale} disabled={pending}>
+                    Consultar operación
+                  </Button>
+                )}
+                <Button
+                  onClick={save}
+                  disabled={
+                    pending ||
+                    needsReconciliation ||
+                    Boolean(pendingOperationType) ||
+                    taxPolicyState !== "approved" ||
+                    clientsLoading ||
+                    inventoryLoading ||
+                    Boolean(clientsError || inventoryError)
+                  }
+                  aria-busy={pending}
+                  className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                >
                   {pending ? "Confirmando…" : "Confirmar venta"}
                 </Button>
               </DialogFooter>
@@ -259,8 +1185,44 @@ function SalesPage() {
         }
       />
 
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
-        <table className="w-full text-sm">
+      <HistoryFilterBar
+        kind="sales"
+        search={historySearch}
+        onSearch={commitHistorySearch}
+        period={historyPeriod}
+        onPeriodChange={changeHistoryPeriod}
+        from={historyFrom}
+        onFromChange={(value) => {
+          setHistoryFrom(value);
+          setHistoryPageNumber(1);
+        }}
+        to={historyTo}
+        onToChange={(value) => {
+          setHistoryTo(value);
+          setHistoryPageNumber(1);
+        }}
+        dateError={salesDateError}
+        onClear={clearHistoryFilters}
+      />
+
+      {salesError && (
+        <Alert variant="destructive" className="mb-3">
+          <AlertTitle>No se pudieron cargar las ventas</AlertTitle>
+          <AlertDescription>
+            {salesError}
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-2"
+              onClick={() => void refreshSales()}
+            >
+              Reintentar
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      <div className="rounded-lg border border-border bg-card overflow-x-auto">
+        <table className="w-full min-w-[680px] text-sm">
           <thead className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="text-left px-4 py-3">Recibo #</th>
@@ -272,101 +1234,371 @@ function SalesPage() {
             </tr>
           </thead>
           <tbody>
-            {sales.length === 0 ? (
-              <tr><td colSpan={6} className="text-center py-12 text-muted-foreground">Aún no hay ventas.</td></tr>
-            ) : sales.map((s) => (
-              <tr key={s.id} className="border-t border-border hover:bg-muted/30">
-                <td className="px-4 py-3 font-mono text-xs">{s.receiptNo}</td>
-                <td className="px-4 py-3">{clientName(s.clientId)}</td>
-                <td className="px-4 py-3 text-xs text-muted-foreground">{fmtDate(s.createdAt)}</td>
-                <td className="px-4 py-3 text-right">{s.lines.reduce((a, b) => a + b.quantity, 0)}</td>
-                <td className="px-4 py-3 text-right font-mono">{fmtMoney(s.total, settings.currency)}</td>
-                <td className="px-4 py-3">
-                  <div className="flex justify-end gap-1">
-                    <Button size="icon" variant="ghost" onClick={() => setViewing(s)} title="Recibo"><ReceiptIcon className="h-4 w-4" /></Button>
-                    {s.voidedAt ? <span className="px-2 text-xs text-rose-400">Anulada</span> : user?.role === "admin" && <Button size="icon" variant="ghost" onClick={() => remove(s.id)} title="Anular venta"><Ban className="h-4 w-4" /></Button>}
-                  </div>
+            {salesLoading ? (
+              <tr>
+                <td colSpan={6} role="status" className="text-center py-12 text-muted-foreground">
+                  Cargando ventas…
                 </td>
               </tr>
-            ))}
+            ) : salesError ? (
+              <tr>
+                <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                  No se muestran datos porque la lectura falló.
+                </td>
+              </tr>
+            ) : salesDateError ? (
+              <tr>
+                <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                  Corrige el rango en los filtros para consultar las ventas.
+                </td>
+              </tr>
+            ) : sales.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                  {historyHasFilters ? (
+                    <span>
+                      No hay ventas que coincidan con los filtros.
+                      <Button
+                        variant="link"
+                        className="ml-1 h-auto p-0"
+                        onClick={clearHistoryFilters}
+                      >
+                        Limpiar filtros
+                      </Button>
+                    </span>
+                  ) : (
+                    "Aún no hay ventas."
+                  )}
+                </td>
+              </tr>
+            ) : (
+              sales.map((s) => (
+                <tr key={s.id} className="border-t border-border hover:bg-muted/30">
+                  <td className="px-4 py-3 font-mono text-xs">{s.receiptNo}</td>
+                  <td className="px-4 py-3">
+                    {s.clientName || (s.clientId ? clientName(s.clientId) : "Cliente")}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground">
+                    {fmtDate(s.createdAt)}
+                  </td>
+                  <td className="px-4 py-3 text-right">{s.pieceCount}</td>
+                  <td className="px-4 py-3 text-right font-mono">
+                    {fmtMoney(s.total, settings.currency)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => void openReceipt(s)}
+                        aria-label={`Ver recibo ${s.receiptNo}`}
+                      >
+                        <ReceiptIcon className="h-4 w-4" />
+                      </Button>
+                      {s.voidedAt ? (
+                        <span className="px-2 text-xs text-rose-400">
+                          Anulada{s.voidReason ? `: ${s.voidReason}` : ""}
+                        </span>
+                      ) : (
+                        user?.role === "admin" && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => {
+                              setAnnulTarget(s);
+                              setAnnulReason("");
+                              setAnnulUncertain(false);
+                            }}
+                            aria-label={`Anular venta ${s.receiptNo}`}
+                            disabled={Boolean(pendingOperationType)}
+                          >
+                            <Ban className="h-4 w-4" />
+                          </Button>
+                        )
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
 
-      <ReceiptDialog sale={viewing} onClose={() => setViewing(null)} />
+      <HistoryPagination
+        kind="sales"
+        page={historyPageNumber}
+        totalCount={salesTotalCount}
+        onPageChange={setHistoryPageNumber}
+      />
+
+      <ReceiptDialog
+        sale={viewing}
+        loading={receiptLoading}
+        error={receiptError}
+        onRetry={retryReceipt}
+        onClose={closeReceipt}
+      />
+      <Dialog
+        open={Boolean(annulTarget)}
+        onOpenChange={(open) => {
+          if (!open && (annulPending || annulUncertain)) return;
+          if (!open) {
+            setAnnulTarget(null);
+            setAnnulReason("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Anular venta {annulTarget?.receiptNo}</DialogTitle>
+            <DialogDescription>
+              La anulación conserva el recibo original y registra una compensación de inventario y
+              saldo cuando corresponde.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Alert variant="destructive">
+              <AlertTitle>Documento original</AlertTitle>
+              <AlertDescription>
+                ID {annulTarget?.id} · Total confirmado{" "}
+                {annulTarget ? fmtMoney(annulTarget.total, settings.currency) : ""}. Esta acción
+                requiere autorización administrativa.
+              </AlertDescription>
+            </Alert>
+            <Label htmlFor="sale-annul-reason">Motivo obligatorio</Label>
+            <Textarea
+              id="sale-annul-reason"
+              value={annulReason}
+              maxLength={500}
+              aria-invalid={annulReason.trim().length === 0 || annulReason.trim().length > 500}
+              aria-describedby="sale-annul-help"
+              onChange={(event) => setAnnulReason(event.target.value)}
+              placeholder="Explica por qué se anula este documento"
+              className="resize-none"
+            />
+            <p id="sale-annul-help" className="text-xs text-muted-foreground">
+              Escribe de 1 a 500 caracteres. La razón queda en el registro de auditoría.{" "}
+              {annulReason.trim().length}/500
+            </p>
+            {annulUncertain && (
+              <Alert variant="destructive">
+                <AlertTitle>Resultado pendiente</AlertTitle>
+                <AlertDescription>
+                  No se confirmó la respuesta. Consulta la misma operación antes de cualquier nuevo
+                  intento.
+                </AlertDescription>
+              </Alert>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAnnulTarget(null);
+                setAnnulReason("");
+              }}
+              disabled={annulPending || annulUncertain}
+            >
+              Cancelar
+            </Button>
+            {annulUncertain && (
+              <Button
+                variant="outline"
+                onClick={reconcileAnnulment}
+                disabled={annulPending}
+                aria-busy={annulPending}
+              >
+                Consultar resultado
+              </Button>
+            )}
+            {!annulUncertain && (
+              <Button
+                variant="destructive"
+                onClick={confirmAnnulment}
+                disabled={
+                  annulPending ||
+                  !annulReason.trim() ||
+                  annulReason.trim().length > 500 ||
+                  Boolean(pendingOperationType)
+                }
+                aria-busy={annulPending}
+              >
+                {annulPending ? "Anulando…" : "Confirmar anulación"}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
-    <div className={`flex justify-between ${bold ? "font-semibold text-base" : "text-muted-foreground"}`}>
-      <span>{label}</span><span className="font-mono text-foreground">{value}</span>
+    <div
+      className={`flex justify-between ${bold ? "font-semibold text-base" : "text-muted-foreground"}`}
+    >
+      <span>{label}</span>
+      <span className="font-mono text-foreground">{value}</span>
     </div>
   );
 }
 
-function ReceiptDialog({ sale, onClose }: { sale: Sale | null; onClose: () => void }) {
+function ReceiptDialog({
+  sale,
+  loading,
+  error,
+  onRetry,
+  onClose,
+}: {
+  sale: Sale | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
   const [settings] = useSettings();
   const { data: clients } = useSupabaseView("sales_client_lookup");
   if (!sale) return null;
+  const policyEffectiveAt = import.meta.env.VITE_RECEIPT_POLICY_EFFECTIVE_AT ?? "";
+  const showReceiptPolicy = isReceiptPolicyApplicable(sale.createdAt, policyEffectiveAt);
   const client = clients.find((c) => c.id === sale.clientId);
+  const historyClientName =
+    "clientName" in sale && typeof sale.clientName === "string" ? sale.clientName : null;
+  const displayedClientName =
+    sale.clientNameSnapshot || historyClientName || client?.name || "Cliente";
   return (
     <Dialog open={!!sale} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader className="no-print"><DialogTitle>Recibo {sale.receiptNo}</DialogTitle></DialogHeader>
-        <div id="receipt-print" className="bg-white text-black p-6 rounded-md font-sans">
-          <div className="text-center border-b border-gray-300 pb-3">
-            <div className="font-display text-2xl" style={{ fontFamily: "'Cormorant Garamond', serif" }}>{settings.businessName}</div>
-            <div className="text-xs text-gray-600 mt-1">{settings.businessAddress}</div>
-            <div className="text-xs text-gray-600">{settings.businessPhone}</div>
-          </div>
-          <div className="flex justify-between text-xs mt-3">
-            <div>
-              <div className="text-gray-500 uppercase tracking-wider">Cliente</div>
-              <div className="font-medium text-sm">{client?.name || "Mostrador"}</div>
+      <DialogContent className="max-w-lg receipt-dialog">
+        <DialogHeader className="no-print">
+          <DialogTitle>Recibo {sale.receiptNo}</DialogTitle>
+        </DialogHeader>
+        {loading ? (
+          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+            Cargando detalles del recibo…
+          </p>
+        ) : error ? (
+          <Alert variant="destructive" className="no-print">
+            <AlertTitle>No se pudieron cargar los detalles</AlertTitle>
+            <AlertDescription>
+              {error}
+              <Button type="button" variant="outline" size="sm" className="ml-2" onClick={onRetry}>
+                Reintentar
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div id="receipt-print" className="bg-white text-black p-6 rounded-md font-sans">
+            <div className="text-center border-b border-gray-300 pb-2">
+              <div
+                className="font-display text-2xl"
+                style={{ fontFamily: "'Cormorant Garamond', serif" }}
+              >
+                {settings.businessName}
+              </div>
+              <div className="text-xs text-gray-600 mt-1">{settings.businessAddress}</div>
+              <div className="text-xs text-gray-600">{settings.businessPhone}</div>
             </div>
-            <div className="text-right">
-              <div className="text-gray-500 uppercase tracking-wider">Recibo</div>
-              <div className="font-mono text-sm">{sale.receiptNo}</div>
-              <div>{new Date(sale.createdAt).toLocaleString()}</div>
+            {sale.voidedAt && (
+              <div className="mt-3 rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
+                <strong>VENTA ANULADA</strong> · {fmtDate(sale.voidedAt)}
+                {sale.voidReason ? ` · Motivo: ${sale.voidReason}` : ""}
+              </div>
+            )}
+            <div className="flex justify-between text-xs mt-3">
+              <div>
+                <div className="text-gray-500 uppercase tracking-wider">Cliente</div>
+                <div className="font-medium text-sm">{displayedClientName}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-gray-500 uppercase tracking-wider">Recibo</div>
+                <div className="font-mono text-sm">{sale.receiptNo}</div>
+                <div>{new Date(sale.createdAt).toLocaleString()}</div>
+                <div className="mt-1">{sale.paymentType === "credito" ? "Crédito" : "Contado"}</div>
+              </div>
             </div>
-          </div>
-          <table className="w-full text-xs mt-4">
-            <thead>
-              <tr className="border-b border-gray-300">
-                <th className="text-left py-2">Pieza</th>
-                <th className="text-right py-2">Cant.</th>
-                <th className="text-right py-2">Precio</th>
-                <th className="text-right py-2">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sale.lines.map((l) => (
-                <tr key={l.itemId} className="border-b border-gray-200">
-                  <td className="py-2">
-                    <div className="font-medium">{l.name}</div>
-                    <div className="text-gray-500 font-mono">{l.sku}</div>
-                  </td>
-                  <td className="py-2 text-right">{l.quantity}</td>
-                  <td className="py-2 text-right font-mono">{fmtMoney(l.unitPrice, settings.currency)}</td>
-                  <td className="py-2 text-right font-mono">{fmtMoney(l.unitPrice * l.quantity, settings.currency)}</td>
+            <table className="w-full text-xs mt-4">
+              <thead>
+                <tr className="border-b border-gray-300">
+                  <th className="text-left py-2">Pieza</th>
+                  <th className="text-right py-2">Cant.</th>
+                  <th className="text-right py-2">Precio</th>
+                  <th className="text-right py-2">Total</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="ml-auto w-56 mt-3 text-xs space-y-1">
-            <div className="flex justify-between"><span>Subtotal</span><span className="font-mono">{fmtMoney(sale.subtotal, settings.currency)}</span></div>
-            <div className="flex justify-between"><span>Impuesto ({sale.taxRate}%)</span><span className="font-mono">{fmtMoney(sale.tax, settings.currency)}</span></div>
-            <div className="flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm"><span>Total</span><span className="font-mono">{fmtMoney(sale.total, settings.currency)}</span></div>
+              </thead>
+              <tbody>
+                {sale.lines.map((l) => (
+                  <tr key={l.itemId} className="border-b border-gray-200">
+                    <td className="py-2">
+                      <div className="font-medium">{l.name}</div>
+                      <div className="text-gray-500 font-mono">{l.sku}</div>
+                    </td>
+                    <td className="py-2 text-right">{l.quantity}</td>
+                    <td className="py-2 text-right font-mono">
+                      {fmtMoney(l.unitPrice, settings.currency)}
+                    </td>
+                    <td className="py-2 text-right font-mono">
+                      {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="ml-auto w-full max-w-56 mt-3 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="font-mono">{fmtMoney(sale.subtotal, settings.currency)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>
+                  {sale.taxCalculationEnabled === false
+                    ? "ITBIS desactivado"
+                    : `ITBIS (${sale.taxRate}%)`}
+                </span>
+                <span className="font-mono">{fmtMoney(sale.tax, settings.currency)}</span>
+              </div>
+              <div className="flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm">
+                <span>Total</span>
+                <span className="font-mono">{fmtMoney(sale.total, settings.currency)}</span>
+              </div>
+            </div>
+            {showReceiptPolicy ? (
+              <section
+                data-testid="receipt-policy"
+                className="receipt-policy mt-3 border-t border-gray-300 pt-3 text-xs leading-5"
+              >
+                <p data-testid="receipt-policy-thanks" className="text-center font-semibold">
+                  {receiptPolicyCopy.thanks}
+                </p>
+                <p
+                  data-testid="receipt-policy-title"
+                  className="mt-1 text-center text-[11px] font-semibold tracking-wide"
+                >
+                  {receiptPolicyCopy.title}
+                </p>
+                <div className="mt-2 space-y-1.5 text-gray-700">
+                  {receiptPolicyCopy.paragraphs.map((paragraph) => (
+                    <p data-testid="receipt-policy-paragraph" key={paragraph}>
+                      {paragraph}
+                    </p>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <div className="text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
+                Gracias por su compra en {settings.businessName}.
+              </div>
+            )}
           </div>
-          <div className="text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
-            Gracias por su compra en {settings.businessName}.
-          </div>
-        </div>
+        )}
         <DialogFooter className="no-print">
-          <Button variant="outline" onClick={onClose}>Cerrar</Button>
-          <Button onClick={() => window.print()}><Printer /> Imprimir recibo</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cerrar
+          </Button>
+          <Button onClick={() => window.print()} disabled={loading || Boolean(error)}>
+            <Printer /> Imprimir recibo
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
