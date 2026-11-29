@@ -231,3 +231,22 @@ test("party validation requires a name and validates only an optional supplied e
     {},
   );
 });
+
+test("supplier validation checks Dominican document checksums but preserves generic identifiers", () => {
+  assert.deepEqual(validatePartyForm({ name: "Proveedor", email: "", rnc: "" }), {});
+  assert.deepEqual(validatePartyForm({ name: "Proveedor", email: "", rnc: "001-1234567-3" }), {});
+  assert.deepEqual(validatePartyForm({ name: "Proveedor", email: "", rnc: "1-01-12345-1" }), {});
+  assert.equal(
+    validatePartyForm({ name: "Proveedor", email: "", rnc: "001-1234567-4" }).rnc,
+    "Escribe un RNC de 9 dígitos o una cédula de 11 dígitos dominicanos válida; otros documentos pueden ingresarse como texto.",
+  );
+  assert.equal(
+    validatePartyForm({ name: "Proveedor", email: "", rnc: "1-01-12345-2" }).rnc,
+    "Escribe un RNC de 9 dígitos o una cédula de 11 dígitos dominicanos válida; otros documentos pueden ingresarse como texto.",
+  );
+  assert.deepEqual(
+    validatePartyForm({ name: "Proveedor", email: "", rnc: "Pasaporte 12345678" }),
+    {},
+  );
+  assert.deepEqual(validatePartyForm({ name: "Proveedor", email: "", rnc: "12345678" }), {});
+});

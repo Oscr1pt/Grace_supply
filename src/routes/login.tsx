@@ -4,9 +4,10 @@ import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Scissors, Sparkles, ShieldCheck } from "lucide-react";
+import { Sparkles, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import graceLogo from "@/assets/grace-logo.png";
+import { PasswordVisibilityInput } from "@/components/ui/password-visibility-input";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -193,9 +194,8 @@ function LoginPage() {
               >
                 Contraseña
               </Label>
-              <Input
+              <PasswordVisibilityInput
                 id="password"
-                type="password"
                 required
                 autoComplete="current-password"
                 placeholder="••••••••"

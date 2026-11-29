@@ -22,7 +22,7 @@ test("email auth provider remains available for invited-user login while public 
   assert.match(emailBlock, /^enable_signup\s*=\s*true\s*$/m);
 });
 
-test("installable migrations match the reviewed base and approved tax policy sequence", () => {
+test("installable migrations match the reviewed base and approved policy sequence", () => {
   const versions = readdirSync(migrationDir)
     .filter((file) => /^\d{14}_.+\.sql$/.test(file))
     .map((file) => file.slice(0, 14))
@@ -63,6 +63,8 @@ test("installable migrations match the reviewed base and approved tax policy seq
     "20261116030729",
     "20261121154420",
     "20261125181237",
+    "20261127003306",
+    "20261128040543",
   ]);
 });
 

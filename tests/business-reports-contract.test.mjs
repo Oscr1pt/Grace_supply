@@ -128,6 +128,39 @@ test("RPC migration is invoker-only, read-only, admin-gated, and restricted to a
   assert.doesNotMatch(body, /credit_payments|client_credits|supplier_credits/i);
 });
 
+test("period validation migration preserves authorization order and bounds all supported periods", () => {
+  const migrationPath = join(
+    root,
+    "supabase",
+    "migrations",
+    "20261127003306_validate_business_report_anchor_date.sql",
+  );
+  const sql = readFileSync(migrationPath, "utf8");
+  const body = sql.match(/AS \$function\$([\s\S]*?)\$function\$/)?.[1] ?? "";
+  const adminCheck = body.indexOf("auth.uid() IS NULL OR NOT private.is_active_admin()");
+  const periodCheck = body.indexOf("p_anchor_date < DATE '2000-01-01'");
+  const firstAggregate = body.indexOf("FROM public.sales AS s");
+
+  assert.match(sql, /SECURITY INVOKER/i);
+  assert.match(sql, /SET search_path = pg_catalog/i);
+  assert.ok(
+    adminCheck >= 0 && adminCheck < periodCheck,
+    "admin authorization must precede period validation",
+  );
+  assert.ok(periodCheck < firstAggregate, "period validation must precede financial aggregation");
+  assert.match(body, /statement_timestamp\(\) AT TIME ZONE 'America\/Santo_Domingo'/i);
+  assert.match(body, /p_anchor_date > v_today/i);
+  assert.match(body, /invalid_business_report_period[\s\S]*?22023/i);
+  assert.match(
+    sql,
+    /REVOKE ALL ON FUNCTION public\.get_business_report\(text, date\) FROM PUBLIC, anon, authenticated/i,
+  );
+  assert.match(
+    sql,
+    /GRANT EXECUTE ON FUNCTION public\.get_business_report\(text, date\) TO authenticated/i,
+  );
+});
+
 test("local PostgreSQL assertions exercise access, amounts, annulments, and periods transactionally", () => {
   const sql = readFileSync(join(root, "supabase", "tests", "business_reports_rpc.sql"), "utf8");
   assert.match(sql, /admin_report/);
@@ -138,6 +171,11 @@ test("local PostgreSQL assertions exercise access, amounts, annulments, and peri
   assert.match(sql, /reports-admin-secondary-synthetic/);
   assert.match(sql, /active_admin_b/);
   assert.match(sql, /last_admin_guard/);
+  assert.match(sql, /FOREACH v_period IN ARRAY ARRAY\['week', 'month', 'year'\]/);
+  assert.match(sql, /DATE '1999-12-31'/);
+  assert.match(sql, /DATE '2000-01-01'/);
+  assert.match(sql, /v_today \+ 1/);
+  assert.match(sql, /out-of-range % anchor % unexpectedly succeeded/);
   assert.match(sql, /salesSubtotal.*150\.00/s);
   assert.match(sql, /salesTax.*27\.00/s);
   assert.match(sql, /voided purchase|Voided purchase/i);

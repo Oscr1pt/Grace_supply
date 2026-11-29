@@ -1,3 +1,5 @@
+import { isValidClientDocument, normalizeClientDocument } from "./clientIdentity.js";
+
 const PENDING_PAYMENT_STORAGE_KEY = "grace-supply.pending-credit-payment.v1";
 const MAX_MONEY_CENTS = 99_999_999_999_999;
 
@@ -108,6 +110,16 @@ export function validatePartyForm(form) {
   const email = String(form.email ?? "").trim();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     errors.email = "Escribe un correo válido o deja este campo vacío.";
+  }
+  const document = String(form.rnc ?? "").trim();
+  const normalizedDocument = normalizeClientDocument(document);
+  if (
+    normalizedDocument &&
+    [9, 11].includes(normalizedDocument.length) &&
+    !isValidClientDocument(document)
+  ) {
+    errors.rnc =
+      "Escribe un RNC de 9 dígitos o una cédula de 11 dígitos dominicanos válida; otros documentos pueden ingresarse como texto.";
   }
   return errors;
 }

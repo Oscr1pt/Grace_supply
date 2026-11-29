@@ -125,7 +125,9 @@ function SuppliersPage() {
   const [openForm, setOpenForm] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [form, setForm] = useState(emptySupplier);
-  const [formErrors, setFormErrors] = useState<Partial<Record<"name" | "email", string>>>({});
+  const [formErrors, setFormErrors] = useState<Partial<Record<"name" | "email" | "rnc", string>>>(
+    {},
+  );
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "rejected">("idle");
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | "activo" | "inactivo">("todos");
@@ -494,10 +496,16 @@ function SuppliersPage() {
               </DialogHeader>
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="RNC / Identificación">
+                  <Field label="RNC / Identificación" error={formErrors.rnc} htmlFor="supplier-rnc">
                     <Input
+                      id="supplier-rnc"
                       value={form.rnc}
-                      onChange={(e) => setForm({ ...form, rnc: e.target.value })}
+                      aria-invalid={Boolean(formErrors.rnc)}
+                      aria-describedby={formErrors.rnc ? "supplier-rnc-error" : undefined}
+                      onChange={(e) => {
+                        setForm({ ...form, rnc: e.target.value });
+                        setFormErrors({ ...formErrors, rnc: undefined });
+                      }}
                       placeholder="Identificación (opcional)"
                     />
                   </Field>

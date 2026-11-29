@@ -3,8 +3,8 @@
 const port = Number(process.env.REPORTS_PREVIEW_PORT ?? 5194);
 
 export default defineConfig({
-  testDir: "./tests/browser",
-  testMatch: "reports-visual.spec.mjs",
+  testDir: "./tests",
+  testMatch: ["browser/reports-visual.spec.mjs", "login-password-visibility-preview.spec.mjs"],
   fullyParallel: false,
   workers: 1,
   reporter: "list",

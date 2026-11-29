@@ -112,7 +112,8 @@ SELECT set_config('request.jwt.claim.sub', '', true);
 DO $no_session$
 BEGIN
   BEGIN
-    PERFORM public.get_business_report('week', DATE '2026-11-19');
+    -- Invalid period still must not reveal validation details without a session.
+    PERFORM public.get_business_report('week', DATE '1999-12-31');
     RAISE EXCEPTION 'RPC invocation without a session unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
@@ -124,7 +125,8 @@ SELECT set_config('request.jwt.claim.sub', 'a5000000-0000-4000-8000-000000000002
 DO $employee$
 BEGIN
   BEGIN
-    PERFORM public.get_business_report('week', DATE '2026-11-19');
+    -- Authorization is checked before the invalid future period.
+    PERFORM public.get_business_report('week', (statement_timestamp() AT TIME ZONE 'America/Santo_Domingo')::date + 1);
     RAISE EXCEPTION 'employee RPC invocation unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
@@ -138,7 +140,28 @@ DECLARE
   v_report jsonb;
   v_month jsonb;
   v_year jsonb;
+  v_today date := (statement_timestamp() AT TIME ZONE 'America/Santo_Domingo')::date;
+  v_period text;
+  v_anchor date;
 BEGIN
+  FOREACH v_period IN ARRAY ARRAY['week', 'month', 'year'] LOOP
+    FOREACH v_anchor IN ARRAY ARRAY[DATE '1999-12-31', v_today + 1] LOOP
+      BEGIN
+        PERFORM public.get_business_report(v_period, v_anchor);
+        RAISE EXCEPTION 'out-of-range % anchor % unexpectedly succeeded', v_period, v_anchor;
+      EXCEPTION WHEN invalid_parameter_value THEN
+        IF SQLERRM <> 'invalid_business_report_period' THEN
+          RAISE;
+        END IF;
+      END;
+    END LOOP;
+
+    -- Both the inclusive lower bound and current Santo Domingo date are valid
+    -- anchors for every supported period type.
+    PERFORM public.get_business_report(v_period, DATE '2000-01-01');
+    PERFORM public.get_business_report(v_period, v_today);
+  END LOOP;
+
   v_report := public.get_business_report('week', DATE '2026-11-19');
   IF v_report #>> '{period,startDate}' <> '2026-11-16'
      OR v_report #>> '{period,endDateExclusive}' <> '2026-11-23' THEN
@@ -166,9 +189,9 @@ BEGIN
     RAISE EXCEPTION 'monthly range or partial-week buckets are incorrect';
   END IF;
 
-  v_year := public.get_business_report('year', DATE '2026-12-31');
-  IF v_year #>> '{period,startDate}' <> '2026-01-01'
-     OR v_year #>> '{period,endDateExclusive}' <> '2027-01-01'
+  v_year := public.get_business_report('year', v_today);
+  IF v_year #>> '{period,startDate}' <> to_char(v_today, 'YYYY') || '-01-01'
+     OR v_year #>> '{period,endDateExclusive}' <> to_char((make_date(extract(year FROM v_today)::integer + 1, 1, 1)), 'YYYY-MM-DD')
      OR jsonb_array_length(v_year->'buckets') <> 12 THEN
     RAISE EXCEPTION 'annual range or month buckets are incorrect';
   END IF;
@@ -180,9 +203,9 @@ BEGIN
     RAISE EXCEPTION 'week crossing a month boundary is incorrect';
   END IF;
 
-  v_year := public.get_business_report('week', DATE '2027-01-01');
-  IF v_year #>> '{period,startDate}' <> '2026-12-28'
-     OR v_year #>> '{period,endDateExclusive}' <> '2027-01-04'
+  v_year := public.get_business_report('week', DATE '2000-01-01');
+  IF v_year #>> '{period,startDate}' <> '1999-12-27'
+     OR v_year #>> '{period,endDateExclusive}' <> '2000-01-03'
      OR jsonb_array_length(v_year->'buckets') <> 7 THEN
     RAISE EXCEPTION 'week crossing a year boundary is incorrect';
   END IF;

@@ -33,4 +33,5 @@ export function summarizeCredits<
 export function validatePartyForm(form: {
   name?: string;
   email?: string;
-}): Partial<Record<"name" | "email", string>>;
+  rnc?: string | null;
+}): Partial<Record<"name" | "email" | "rnc", string>>;
