@@ -113,10 +113,10 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
         {
           receipt_no: receiptNos[1],
           client_id: clientId,
-          subtotal: 20,
+          subtotal: 54.5,
           tax_rate: 0,
           tax: 0,
-          total: 20,
+          total: 54.5,
           payment_type: "contado",
           created_at: createdAt[1],
         },
@@ -153,8 +153,8 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
         item_id: itemId,
         sku,
         name: `CHG36 snapshot ${suffix}`,
-        unit_price: 20,
-        quantity: 1,
+        unit_price: sale.receipt_no === receiptNos[1] ? 27.25 : 20,
+        quantity: sale.receipt_no === receiptNos[1] ? 2 : 1,
       })),
     );
     if (lines.error) throw lines.error;
@@ -178,7 +178,7 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
     const submit = page.getByRole("button", { name: "Entrar al sistema" });
     await expect(submit).toBeEnabled({ timeout: 20_000 });
     const usernameInput = page.getByLabel("Usuario");
-    const passwordInput = page.getByLabel("Contraseña");
+    const passwordInput = page.getByLabel("Contraseña", { exact: true });
     await usernameInput.fill(salesUser.username);
     await passwordInput.fill(salesUser.password);
     await expect(usernameInput).toHaveValue(salesUser.username);
@@ -236,7 +236,9 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
       "Verifique sus productos antes de retirarse del establecimiento.",
       "Esta política no limita las garantías ni los derechos del consumidor establecidos por la ley.",
     ]);
-    await expect(printReceipt).toContainText("RD$20.00");
+    await expect(printReceipt).toContainText("RD$27.25");
+    await expect(printReceipt).toContainText("RD$54.50");
+    await expect(printReceipt.locator("tbody td").nth(1)).toHaveText("2");
     await expect(printReceipt).toContainText(clientName);
     await expect(printReceipt).toContainText(`CHG36 snapshot ${suffix}`);
     const contentOrder = await printReceipt.evaluate((receipt) => {
@@ -252,63 +254,62 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
     });
     expect(contentOrder).toBe(true);
 
-    await page.emulateMedia({ media: "print" });
-    await expect(printReceipt).not.toContainText("RECIBO INTERNO — NO ES COMPROBANTE FISCAL");
-    for (const width of [794, 320]) {
-      await page.setViewportSize({ width, height: 1123 });
-      const dimensions = await printReceipt.evaluate((element) => ({
-        client: element.clientWidth,
-        scroll: element.scrollWidth,
-        visibility: getComputedStyle(element).visibility,
-        left: element.getBoundingClientRect().left,
-        right: element.getBoundingClientRect().right,
-        viewport: window.innerWidth,
-        dialog: (() => {
-          const parent = element.closest(".receipt-dialog");
-          const style = getComputedStyle(parent);
-          const rect = parent.getBoundingClientRect();
-          return {
-            left: rect.left,
-            right: rect.right,
-            width: rect.width,
-            position: style.position,
-            cssLeft: style.left,
-            translate: style.translate,
-            transform: style.transform,
-          };
-        })(),
-      }));
-      expect(dimensions.scroll, JSON.stringify(dimensions)).toBeLessThanOrEqual(dimensions.client);
-      expect(dimensions.visibility).toBe("visible");
-      expect(dimensions.dialog.translate, JSON.stringify(dimensions)).toBe("none");
-      expect(dimensions.left, JSON.stringify(dimensions)).toBeGreaterThanOrEqual(0);
-      expect(dimensions.right, JSON.stringify(dimensions)).toBeLessThanOrEqual(
-        dimensions.viewport + 1,
-      );
-      const printState = await page.locator("body").evaluate((body) => {
-        const receipt = body.querySelector(".receipt-dialog");
-        const siblings = [...receipt.parentElement.children].filter(
-          (element) => element !== receipt,
+    const readOriginalSale = async () => {
+      const sale = await service
+        .from("sales")
+        .select("id,receipt_no,client_id,created_at,payment_type,subtotal,tax_rate,tax,total")
+        .eq("receipt_no", receiptNos[1])
+        .single();
+      if (sale.error) throw sale.error;
+      const lines = await service
+        .from("sale_lines")
+        .select("item_id,sku,name,quantity,unit_price")
+        .eq("sale_id", sale.data.id)
+        .order("item_id");
+      if (lines.error) throw lines.error;
+      return { sale: sale.data, lines: lines.data };
+    };
+    const originalSale = await readOriginalSale();
+    const previewMarkup = await printReceipt.innerHTML();
+    await page.evaluate(() => {
+      window.__receiptPrint = null;
+      new MutationObserver(() => {
+        const frame = [...document.querySelectorAll("iframe")].find((iframe) =>
+          iframe.contentDocument?.querySelector("#receipt-print"),
         );
-        return {
-          pageChromeVisible: [...body.children].some(
-            (element) => !element.contains(receipt) && getComputedStyle(element).display !== "none",
-          ),
-          overlayVisible: siblings.some((element) => getComputedStyle(element).display !== "none"),
-          policyBreakInside: getComputedStyle(receipt.querySelector(".receipt-policy")).breakInside,
+        if (!frame) return;
+        frame.contentWindow.print = () => {
+          window.__receiptPrint = {
+            html: frame.contentDocument.documentElement.outerHTML,
+            content: frame.contentDocument.querySelector("#receipt-print").innerHTML,
+          };
+          frame.contentWindow.dispatchEvent(new Event("afterprint"));
         };
+      }).observe(document.body, { childList: true });
+    });
+    for (const [paper, size] of [
+      ["a4", "A4"],
+      ["thermal", "80mm"],
+    ]) {
+      await page.evaluate(() => {
+        window.__receiptPrint = null;
       });
-      expect(printState.pageChromeVisible).toBe(false);
-      expect(printState.overlayVisible).toBe(false);
-      expect(printState.policyBreakInside).toBe("avoid");
-      await expect(printReceipt.getByTestId("receipt-policy")).toBeVisible();
-      const pdf =
-        width === 794
-          ? await page.pdf({ format: "A4", printBackground: true })
-          : await page.pdf({ width: "80mm", height: "180mm", printBackground: true });
-      expect(pdf.byteLength).toBeGreaterThan(0);
+      await currentReceipt.getByLabel("Papel").selectOption(paper);
+      await currentReceipt.getByRole("button", { name: "Imprimir recibo" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.__receiptPrint?.html))
+        .toContain("size: " + size);
+      const { html: printHtml, content } = await page.evaluate(() => window.__receiptPrint);
+      expect(content).toBe(previewMarkup);
+      expect(printHtml).toContain(originalSale.sale.receipt_no);
+      expect(printHtml).toContain(originalSale.lines[0].sku);
+      expect(printHtml).toContain("RD$27.25");
+      expect(printHtml).toContain("RD$54.50");
+      expect(printHtml).toContain("POLÍTICA DE CAMBIOS Y DEVOLUCIONES");
+      expect(printHtml).toContain(clientName);
+      expect(printHtml).not.toContain("<button");
     }
-    await page.emulateMedia({ media: "screen" });
+    expect(await readOriginalSale()).toEqual(originalSale);
     await currentReceipt.getByRole("button", { name: "Cerrar", exact: true }).click();
 
     const historicReceipt = await openReceipt(page, receiptNos[0]);

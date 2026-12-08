@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Prueba de recibo</title>
+  </head>
+  <body>
+    <nav>Menú del sistema</nav>
+    <article id="receipt-print"></article>
+    <button>Cerrar</button>
+    <script type="module">
+      import { printSaleReceipt } from "../../src/lib/receiptPrint.ts";
+      window.printSaleReceipt = printSaleReceipt;
+    </script>
+  </body>
+</html>

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
 import { useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
 import type { Sale, SaleLine } from "@/lib/types";
@@ -1460,6 +1461,23 @@ function ReceiptDialog({
 }) {
   const [settings] = useSettings();
   const { data: clients } = useSupabaseView("sales_client_lookup");
+  const receiptRef = useRef<HTMLDivElement>(null);
+  const [paper, setPaper] = useState<ReceiptPaper>("a4");
+  const [printError, setPrintError] = useState(false);
+  const [printing, setPrinting] = useState(false);
+
+  const printReceipt = async () => {
+    if (loading || error || printing || !receiptRef.current) return;
+    setPrintError(false);
+    setPrinting(true);
+    try {
+      await printSaleReceipt(receiptRef.current, paper);
+    } catch {
+      setPrintError(true);
+    } finally {
+      setPrinting(false);
+    }
+  };
   if (!sale) return null;
   const policyEffectiveAt = import.meta.env.VITE_RECEIPT_POLICY_EFFECTIVE_AT ?? "";
   const showReceiptPolicy = isReceiptPolicyApplicable(sale.createdAt, policyEffectiveAt);
@@ -1489,10 +1507,14 @@ function ReceiptDialog({
             </AlertDescription>
           </Alert>
         ) : (
-          <div id="receipt-print" className="bg-white text-black p-6 rounded-md font-sans">
-            <div className="text-center border-b border-gray-300 pb-2">
+          <div
+            ref={receiptRef}
+            id="receipt-print"
+            className="bg-white text-black p-6 rounded-md font-sans"
+          >
+            <div className="receipt-heading text-center border-b border-gray-300 pb-2">
               <div
-                className="font-display text-2xl"
+                className="receipt-business font-display text-2xl"
                 style={{ fontFamily: "'Cormorant Garamond', serif" }}
               >
                 {settings.businessName}
@@ -1501,12 +1523,12 @@ function ReceiptDialog({
               <div className="text-xs text-gray-600">{settings.businessPhone}</div>
             </div>
             {sale.voidedAt && (
-              <div className="mt-3 rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
+              <div className="receipt-void mt-3 rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
                 <strong>VENTA ANULADA</strong> · {fmtDate(sale.voidedAt)}
                 {sale.voidReason ? ` · Motivo: ${sale.voidReason}` : ""}
               </div>
             )}
-            <div className="flex justify-between text-xs mt-3">
+            <div className="receipt-parties flex justify-between text-xs mt-3">
               <div>
                 <div className="text-gray-500 uppercase tracking-wider">Cliente</div>
                 <div className="font-medium text-sm">{displayedClientName}</div>
@@ -1545,7 +1567,7 @@ function ReceiptDialog({
                 ))}
               </tbody>
             </table>
-            <div className="ml-auto w-full max-w-56 mt-3 text-xs space-y-1">
+            <div className="receipt-totals ml-auto w-full max-w-56 mt-3 text-xs space-y-1">
               <div className="flex justify-between">
                 <span>Subtotal</span>
                 <span className="font-mono">{fmtMoney(sale.subtotal, settings.currency)}</span>
@@ -1558,7 +1580,7 @@ function ReceiptDialog({
                 </span>
                 <span className="font-mono">{fmtMoney(sale.tax, settings.currency)}</span>
               </div>
-              <div className="flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm">
+              <div className="receipt-total flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm">
                 <span>Total</span>
                 <span className="font-mono">{fmtMoney(sale.total, settings.currency)}</span>
               </div>
@@ -1586,17 +1608,37 @@ function ReceiptDialog({
                 </div>
               </section>
             ) : (
-              <div className="text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
+              <div className="receipt-thanks text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
                 Gracias por su compra en {settings.businessName}.
               </div>
             )}
           </div>
         )}
+        {printError && (
+          <p role="alert" className="text-sm text-destructive">
+            No se pudo preparar el recibo. Intenta imprimir de nuevo.
+          </p>
+        )}
         <DialogFooter className="no-print">
+          <label className="flex items-center gap-2 text-sm">
+            Papel
+            <select
+              className="rounded-md border border-input bg-background px-2 py-1.5"
+              value={paper}
+              disabled={printing}
+              onChange={(event) => setPaper(event.target.value === "thermal" ? "thermal" : "a4")}
+            >
+              <option value="a4">A4</option>
+              <option value="thermal">Térmico · 80 mm</option>
+            </select>
+          </label>
           <Button variant="outline" onClick={onClose}>
             Cerrar
           </Button>
-          <Button onClick={() => window.print()} disabled={loading || Boolean(error)}>
+          <Button
+            onClick={() => void printReceipt()}
+            disabled={loading || Boolean(error) || printing}
+          >
             <Printer /> Imprimir recibo
           </Button>
         </DialogFooter>

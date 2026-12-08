@@ -238,7 +238,6 @@ export function BarcodeLabel({ item, settings }: { item: InventoryItem; settings
 
   return (
     <>
-      <style>{`@media print { @page { size: ${settings.labelWidthMm}mm ${settings.labelHeightMm}mm; margin: 0; } }`}</style>
       <div
         id="barcode-print"
         className="bg-white text-black rounded-sm border border-dashed border-gray-300 mx-auto flex flex-col items-center justify-center overflow-hidden"
