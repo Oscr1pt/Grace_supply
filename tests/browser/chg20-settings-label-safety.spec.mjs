@@ -134,9 +134,16 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
   async function login(page, user = admin) {
     await page.addInitScript(() => {
       window.__printCount = 0;
-      window.print = () => {
-        window.__printCount += 1;
-      };
+      window.__labelPageRule = "";
+      new MutationObserver(() => {
+        const frame = document.querySelector('iframe[title="Impresión de etiqueta"]');
+        if (!frame) return;
+        frame.contentWindow.print = () => {
+          window.__printCount += 1;
+          window.__labelPageRule = frame.contentDocument.querySelector("style")?.textContent;
+          frame.contentWindow.dispatchEvent(new Event("afterprint"));
+        };
+      }).observe(document, { childList: true, subtree: true });
     });
     await page.goto("/login");
     const submit = page.getByRole("button", { name: "Entrar al sistema" });
@@ -385,14 +392,9 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
     await expect(dialog.getByText("Ajuste de etiqueta confirmado.")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Imprimir" })).toBeEnabled();
     await expect(label).toHaveAttribute("style", /width: 80mm/);
-    const pageRule = await page
-      .locator("style")
-      .evaluateAll((nodes) =>
-        nodes.map((node) => node.textContent).find((text) => text?.includes("@page")),
-      );
-    expect(pageRule).toContain("size: 80mm 35mm");
     await dialog.getByRole("button", { name: "Imprimir" }).click();
-    expect(await page.evaluate(() => window.__printCount)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.__printCount)).toBe(1);
+    expect(await page.evaluate(() => window.__labelPageRule)).toContain("size: 80mm 35mm");
 
     const persisted = await service
       .from("settings")

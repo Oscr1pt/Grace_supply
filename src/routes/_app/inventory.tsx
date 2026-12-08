@@ -29,10 +29,12 @@ import {
 } from "lucide-react";
 
 import { BarcodeLabel, LabelSizeControls } from "@/components/BarcodeLabel";
+import { printBarcodeLabel } from "@/lib/barcodePrint";
 import { toast } from "sonner";
 import { userPersistenceMessage } from "@/lib/persistence.js";
 import { useAuth } from "@/lib/auth";
 import {
+  getBarcodeProductDetails,
   getCatalogCategories,
   getCatalogSearchText,
   normalizeCatalogValue,
@@ -396,7 +398,24 @@ function InventoryPage() {
     }
   };
 
-  const printBarcode = () => window.print();
+  const printBarcode = async () => {
+    if (!barcodeItem || settingsReadStatus !== "ready" || savingLabelSettings) return;
+    try {
+      await printBarcodeLabel({
+        widthMm: settings.labelWidthMm,
+        heightMm: settings.labelHeightMm,
+        barWidth: settings.labelBarWidth,
+        barHeight: settings.labelBarHeight,
+        sku: barcodeItem.sku,
+        business: settings.businessName,
+        product: barcodeItem.name,
+        details: getBarcodeProductDetails(barcodeItem),
+        price: settings.labelShowPrice ? fmtMoney(barcodeItem.price, settings.currency) : undefined,
+      });
+    } catch {
+      toast.error("No se pudo preparar la etiqueta para imprimir.");
+    }
+  };
 
   const saveLabelSettings = async (patch: Partial<import("@/lib/types").Settings>) => {
     setSavingLabelSettings(true);
