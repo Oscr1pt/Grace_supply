@@ -6,6 +6,8 @@ import { useSettings } from "@/lib/settings";
 import type { Sale, SaleLine } from "@/lib/types";
 import { isReceiptPolicyApplicable, receiptPolicyCopy } from "@/lib/receiptPolicy.js";
 import { PageHeader } from "@/components/PageHeader";
+import { SaleBarcodeInput } from "@/components/SaleBarcodeInput";
+import { addSaleUnit, findScannedProduct } from "@/lib/saleBarcode";
 import { SearchableEntitySelect } from "@/components/SearchableEntitySelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,7 +115,13 @@ function SalesPage() {
   const [customerMode, setCustomerMode] = useState<"registered" | "occasional">("registered");
   const [clientId, setClientId] = useState("");
   const [walkInName, setWalkInName] = useState("");
-  const [lines, setLines] = useState<SaleLine[]>([]);
+  const [lines, renderLines] = useState<SaleLine[]>([]);
+  const draftLines = useRef<SaleLine[]>([]);
+  // Keep the draft current across consecutive input events before React renders.
+  const setLines = useCallback((next: SaleLine[]) => {
+    draftLines.current = next;
+    renderLines(next);
+  }, []);
   const [pickItem, setPickItem] = useState("");
   const [paymentType, setPaymentType] = useState<"contado" | "credito">("contado");
   const [dueDate, setDueDate] = useState<string>("");
@@ -237,7 +245,7 @@ function SalesPage() {
           : "Existe una operación financiera pendiente que requiere revisión.",
       );
     }
-  }, [user?.authUserId]);
+  }, [setLines, user?.authUserId]);
 
   useEffect(() => {
     if (newSaleIntent !== "1") {
@@ -286,39 +294,38 @@ function SalesPage() {
   const tax = saleTaxPreview.tax;
   const total = saleTaxPreview.total;
 
-  const addLine = () => {
-    const item = inventory.find((i) => i.id === pickItem);
-    if (!item) return;
-    if (item.quantity < 1) {
-      toast.error("Este artículo activo no tiene existencia disponible.");
-      return;
+  const addLine = (item: (typeof inventory)[number]) => {
+    if (pending || submitLock.current || needsReconciliation || !canCreateSales) {
+      return "La venta no está disponible para agregar productos.";
     }
-    const existing = lines.find((l) => l.itemId === item.id);
-    if (existing) {
-      if (existing.quantity >= item.quantity) {
-        toast.error("La cantidad supera la existencia disponible");
-        return;
-      }
-      setLines(lines.map((l) => (l.itemId === item.id ? { ...l, quantity: l.quantity + 1 } : l)));
-    } else {
-      setLines([
-        ...lines,
-        {
-          itemId: item.id,
-          sku: item.sku,
-          name: item.name,
-          unitPrice: item.price,
-          quantity: 1,
-          taxClassification: item.tax_classification ?? "pendiente",
-        },
-      ]);
+    const result = addSaleUnit(draftLines.current, item);
+    if (result.error !== undefined) {
+      return result.error;
     }
-    setPickItem("");
+    setLines(result.lines);
     setSaleValidationErrors({});
+    return null;
+  };
+
+  const scanProduct = (sku: string) => {
+    if (inventoryLoading || inventoryError) {
+      return { ok: false, message: "No se pueden consultar los productos." };
+    }
+    const { item, ambiguous } = findScannedProduct(inventory, sku);
+    if (!item) {
+      return {
+        ok: false,
+        message: ambiguous
+          ? "El código de barras coincide con varios productos."
+          : "Código de barras no encontrado",
+      };
+    }
+    const error = addLine(item);
+    return error ? { ok: false, message: error } : { ok: true, message: item.name + " agregado" };
   };
 
   const removeLine = (id: string) => {
-    setLines(lines.filter((l) => l.itemId !== id));
+    setLines(draftLines.current.filter((l) => l.itemId !== id));
     setSaleValidationErrors({});
   };
   const setQty = (id: string, requested: number) => {
@@ -335,7 +342,7 @@ function SalesPage() {
       return;
     }
     setLines(
-      lines.map((line) =>
+      draftLines.current.map((line) =>
         line.itemId === id ? { ...line, quantity: clampSaleQuantity(requested, available) } : line,
       ),
     );
@@ -797,11 +804,11 @@ function SalesPage() {
                 </Button>
               </DialogTrigger>
             )}
-            <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+            <DialogContent className="sale-entry-dialog max-w-3xl gap-3 overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Nueva venta</DialogTitle>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="sale-entry-body space-y-3">
                 {Object.keys(saleValidationErrors).length > 0 && (
                   <Alert variant="destructive">
                     <AlertTitle>Revisa los datos de la venta</AlertTitle>
@@ -838,7 +845,7 @@ function SalesPage() {
                     Cargando artículos activos y existencias…
                   </p>
                 )}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sale-entry-fields grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
                     <Select
@@ -934,7 +941,7 @@ function SalesPage() {
                     </div>
                   )}
 
-                  <div className="space-y-1.5 sm:col-span-2">
+                  <div className="sale-entry-payment space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}
                     >
@@ -1012,7 +1019,11 @@ function SalesPage() {
                 )}
 
                 <div className="rounded-md border border-border">
-                  <div className="p-3 flex gap-2 border-b border-border bg-muted/30">
+                  <SaleBarcodeInput
+                    disabled={pending || needsReconciliation || !canCreateSales}
+                    onScan={scanProduct}
+                  />
+                  <div className="sale-entry-manual p-3 flex gap-2 border-b border-border bg-muted/30">
                     <SearchableEntitySelect
                       options={inventory}
                       value={pickItem}
@@ -1041,10 +1052,16 @@ function SalesPage() {
                       placeholder="Selecciona producto para agregar"
                       searchPlaceholder="Buscar por nombre, SKU o código…"
                       emptyMessage="No se encontraron productos."
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     <Button
-                      onClick={addLine}
+                      onClick={() => {
+                        const item = inventory.find((product) => product.id === pickItem);
+                        if (!item) return;
+                        const error = addLine(item);
+                        if (error) toast.error(error);
+                        else setPickItem("");
+                      }}
                       disabled={!pickItem}
                       className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
                     >
@@ -1058,8 +1075,13 @@ function SalesPage() {
                         : "Sin artículos agregados."}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[600px] text-sm">
+                    <div
+                      className="sale-entry-products"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Productos agregados"
+                    >
+                      <table className="w-full table-fixed text-sm">
                         <thead className="text-xs uppercase tracking-wider text-muted-foreground">
                           <tr>
                             <th className="text-left px-3 py-2">Producto</th>
@@ -1073,8 +1095,13 @@ function SalesPage() {
                           {lines.map((l) => (
                             <tr key={l.itemId} className="border-t border-border">
                               <td className="px-3 py-2">
-                                <div className="font-medium">{l.name}</div>
-                                <div className="text-xs text-muted-foreground font-mono">
+                                <div className="truncate font-medium" title={l.name}>
+                                  {l.name}
+                                </div>
+                                <div
+                                  className="truncate text-xs text-muted-foreground font-mono"
+                                  title={l.sku}
+                                >
                                   {l.sku}
                                 </div>
                               </td>
@@ -1090,7 +1117,7 @@ function SalesPage() {
                                   }
                                   value={l.quantity}
                                   onChange={(e) => setQty(l.itemId, +e.target.value)}
-                                  className="h-8 w-16 ml-auto text-right"
+                                  className="h-8 w-16 max-w-full ml-auto text-right"
                                   aria-label={`Cantidad de ${l.name}`}
                                 />
                               </td>
@@ -1101,6 +1128,7 @@ function SalesPage() {
                                 <Button
                                   size="icon"
                                   variant="ghost"
+                                  className="size-7"
                                   aria-label={`Quitar ${l.name}`}
                                   onClick={() => removeLine(l.itemId)}
                                 >
@@ -1139,7 +1167,7 @@ function SalesPage() {
                   </p>
                 </div>
               </div>
-              <DialogFooter>
+              <DialogFooter className="sale-entry-actions">
                 <Button
                   variant="outline"
                   onClick={() => {
