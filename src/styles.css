@@ -126,6 +126,117 @@
   }
 }
 
+.sale-entry-dialog {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sale-entry-products {
+  --sale-header-height: 32px;
+  --sale-row-height: 44px;
+  max-height: calc(var(--sale-header-height) + 3 * var(--sale-row-height));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.sale-entry-products table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.sale-entry-products th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--sale-header-height);
+  padding-block: 0;
+  background: var(--muted);
+}
+
+.sale-entry-products td {
+  height: var(--sale-row-height);
+  padding-block: 0;
+  border-top: 1px solid var(--border);
+}
+
+.sale-entry-products td:nth-child(2),
+.sale-entry-products td:nth-child(4) {
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) and (max-height: 800px) {
+  .sale-entry-dialog {
+    padding: 16px;
+  }
+
+  .sale-entry-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sale-entry-payment {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 639px) {
+  .sale-entry-dialog {
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .sale-entry-fields {
+    gap: 8px;
+  }
+
+  .sale-entry-body > :not(:last-child) {
+    margin-block-end: 8px;
+  }
+
+  .sale-entry-manual {
+    padding-block: 8px;
+  }
+
+  .sale-entry-products {
+    --sale-row-height: 42px;
+  }
+
+  .sale-entry-products th,
+  .sale-entry-products td {
+    padding-inline: 4px;
+    font-size: 10px;
+  }
+
+  .sale-entry-products th:nth-child(2),
+  .sale-entry-products th:nth-child(4) {
+    width: 20%;
+  }
+
+  .sale-entry-products th:nth-child(3) {
+    width: 16%;
+  }
+
+  .sale-entry-products th:nth-child(5) {
+    width: 30px;
+  }
+
+  .sale-entry-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .sale-entry-actions > p {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 350px) {
+  .sale-entry-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media print {
   .no-print { display: none !important; }
   .print-only { display: block !important; }
