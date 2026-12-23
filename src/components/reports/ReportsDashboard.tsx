@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -18,6 +18,8 @@ import {
   RefreshCw,
   ShoppingBasket,
   Wallet,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
@@ -37,6 +39,7 @@ import type {
 } from "@/lib/businessReports";
 
 const BUSINESS_TIME_ZONE = "America/Santo_Domingo";
+const REPORT_CATEGORY_PAGE_SIZE = 5;
 
 const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
   nomina: "Nómina",
@@ -171,12 +174,10 @@ function MetricCard({
 }) {
   return (
     <Card
-      className={
-        featured ? "border-[#D4AF37]/60 shadow-sm shadow-[#D4AF37]/10" : "border-border/80"
-      }
+      className={`report-metric-card ${featured ? "border-[#D4AF37]/60 shadow-sm shadow-[#D4AF37]/10" : "border-border/80"}`}
     >
-      <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-xs font-medium leading-5 text-muted-foreground sm:text-sm">
+      <CardHeader className="report-metric-header flex-row items-center justify-between space-y-0">
+        <CardTitle className="text-xs font-medium leading-4 text-muted-foreground">
           {label}
         </CardTitle>
         <Icon
@@ -184,14 +185,14 @@ function MetricCard({
           className={`h-4 w-4 shrink-0 ${featured ? "text-[#A17E16]" : "text-muted-foreground"}`}
         />
       </CardHeader>
-      <CardContent>
+      <CardContent className="report-metric-content">
         <p
-          className="break-words text-xl font-semibold tracking-tight sm:text-2xl"
+          className="break-words text-lg font-semibold tracking-tight"
           data-testid="report-metric-value"
         >
           {value}
         </p>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</p>
+        <p className="mt-1 text-[10px] leading-4 text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
   );
@@ -207,6 +208,8 @@ export function ReportsDashboard({
   onAnchorDateChange,
   onRetry,
 }: ReportsDashboardProps) {
+  const [categoryPage, setCategoryPage] = useState(1);
+  useEffect(() => setCategoryPage(1), [periodType, anchorDate]);
   const selection = validateReportPeriodSelection(
     periodType,
     selectorValue(periodType, anchorDate),
@@ -259,10 +262,23 @@ export function ReportsDashboard({
         ? reportVisible.expenseCategories.map((item) => ({
             ...item,
             displayLabel: item.label || EXPENSE_CATEGORY_LABELS[item.category] || item.category,
+            chartLabel: (() => {
+              const label = item.label || EXPENSE_CATEGORY_LABELS[item.category] || item.category;
+              return label.length > 15 ? `${label.slice(0, 14)}…` : label;
+            })(),
             chartAmount: toChartAmount(item.amount),
           }))
         : [],
     [reportVisible],
+  );
+  const categoryPageCount = Math.max(
+    1,
+    Math.ceil(expenseCategories.length / REPORT_CATEGORY_PAGE_SIZE),
+  );
+  const safeCategoryPage = Math.min(categoryPage, categoryPageCount);
+  const visibleExpenseCategories = expenseCategories.slice(
+    (safeCategoryPage - 1) * REPORT_CATEGORY_PAGE_SIZE,
+    safeCategoryPage * REPORT_CATEGORY_PAGE_SIZE,
   );
   const printable =
     selection.valid &&
@@ -274,8 +290,11 @@ export function ReportsDashboard({
   };
 
   return (
-    <div className="business-report-print-root space-y-6 sm:space-y-8" data-testid="reports-page">
-      <div className="reports-no-print">
+    <div
+      className="business-report-print-root reports-no-scroll-root module-no-scroll-root"
+      data-testid="reports-page"
+    >
+      <div className="reports-no-print module-no-scroll-header">
         <PageHeader
           title="Reportes"
           description="Consulta ventas, gastos y compras registradas en un período."
@@ -284,10 +303,10 @@ export function ReportsDashboard({
 
       <section
         aria-label="Filtros del reporte"
-        className="reports-interactive-controls grid min-w-0 gap-4 rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end"
+        className="reports-interactive-controls grid min-w-0 gap-3 rounded-xl border border-border/80 bg-card p-3 shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end"
         data-testid="reports-interactive-controls"
       >
-        <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)] md:items-end lg:col-start-1 lg:row-start-1">
+        <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)] md:items-end lg:col-start-1 lg:row-start-1">
           <div className="grid gap-2">
             <label htmlFor="report-period-type" className="text-sm font-medium">
               Tipo de período
@@ -377,19 +396,21 @@ export function ReportsDashboard({
 
       {effectiveStatus === "stale" && (
         <div
+          className="reports-state-panel rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900"
           role="status"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900"
         >
           El reporte mostrado corresponde a la última consulta válida y puede estar desactualizado.
         </div>
       )}
 
       {effectiveStatus !== "stale" && !reportVisible && (
-        <ReportState status={effectiveStatus} onRetry={onRetry} />
+        <div className="reports-state-panel">
+          <ReportState status={effectiveStatus} onRetry={onRetry} />
+        </div>
       )}
 
       {reportVisible && (
-        <>
+        <div className="reports-screen-content">
           <header className="hidden border-b border-border pb-5 print:block">
             <p className="font-display text-2xl font-semibold">{businessName}</p>
             <h1 className="mt-2 font-display text-3xl font-semibold">Reporte del negocio</h1>
@@ -403,7 +424,7 @@ export function ReportsDashboard({
 
           <section
             aria-label="Resumen financiero"
-            className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+            className="report-metrics-grid grid gap-2 sm:grid-cols-2 xl:grid-cols-4"
           >
             <MetricCard
               label="Ventas registradas"
@@ -432,25 +453,16 @@ export function ReportsDashboard({
             />
           </section>
 
-          {effectiveStatus === "empty" && (
-            <p
-              role="status"
-              className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
-            >
-              No hay movimientos registrados en este período.
-            </p>
-          )}
-
           <section
-            className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(19rem,1fr)]"
+            className="reports-chart-grid grid min-w-0 gap-2 xl:grid-cols-[minmax(0,1.5fr)_minmax(19rem,1fr)]"
             aria-label="Gráficos del período"
           >
             <Card className="report-print-chart-card min-w-0 overflow-hidden border-border/80">
-              <CardHeader className="pb-2">
-                <CardTitle className="font-display text-xl font-semibold">
+              <CardHeader className="report-chart-header">
+                <CardTitle className="font-display text-lg font-semibold">
                   Ventas frente a gastos
                 </CardTitle>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Ventas sin ITBIS y gastos operativos ·{" "}
                   {periodType === "week"
                     ? "por día"
@@ -459,12 +471,12 @@ export function ReportsDashboard({
                       : "por mes"}
                 </p>
               </CardHeader>
-              <CardContent>
+              <CardContent className="report-chart-content">
                 <div
                   role="img"
                   aria-label="Gráfico de barras comparativo de ventas sin ITBIS y gastos operativos"
                   data-testid="report-sales-expenses-chart"
-                  className="h-[280px] min-w-0 sm:h-[320px]"
+                  className="report-chart-container min-w-0"
                 >
                   {chartData.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
@@ -512,26 +524,25 @@ export function ReportsDashboard({
             </Card>
 
             <Card className="report-print-chart-card min-w-0 overflow-hidden border-border/80">
-              <CardHeader className="pb-2">
-                <CardTitle className="font-display text-xl font-semibold">
+              <CardHeader className="report-chart-header">
+                <CardTitle className="font-display text-lg font-semibold">
                   Gastos por categoría
                 </CardTitle>
-                <p className="text-sm text-muted-foreground">Solo gastos registrados no anulados</p>
+                <p className="text-xs text-muted-foreground">Gastos registrados no anulados</p>
               </CardHeader>
-              <CardContent>
+              <CardContent className="report-chart-content">
                 <div
                   role="img"
                   aria-label="Gráfico de barras horizontales de gastos por categoría"
                   data-testid="report-expense-categories-chart"
-                  className="h-[380px] min-w-0 sm:h-[480px]"
-                  style={{ minHeight: `${Math.max(380, expenseCategories.length * 30 + 48)}px` }}
+                  className="report-chart-container min-w-0"
                 >
                   {expenseCategories.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
-                        data={expenseCategories}
+                        data={visibleExpenseCategories}
                         layout="vertical"
-                        margin={{ top: 4, right: 14, left: 2, bottom: 4 }}
+                        margin={{ top: 4, right: 10, left: 2, bottom: 4 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                         <XAxis
@@ -547,14 +558,19 @@ export function ReportsDashboard({
                         />
                         <YAxis
                           type="category"
-                          dataKey="displayLabel"
-                          width={122}
+                          dataKey="chartLabel"
+                          width={112}
                           tickLine={false}
                           axisLine={false}
                           interval={0}
                           tick={{ fontSize: 11 }}
                         />
-                        <Tooltip formatter={(value) => formatChartMoney(value)} />
+                        <Tooltip
+                          formatter={(value) => formatChartMoney(value)}
+                          labelFormatter={(_label, payload) =>
+                            payload?.[0]?.payload.displayLabel ?? String(_label ?? "")
+                          }
+                        />
                         <Bar
                           dataKey="chartAmount"
                           name="Gastos operativos"
@@ -571,34 +587,111 @@ export function ReportsDashboard({
                     </div>
                   )}
                 </div>
+                {categoryPageCount > 1 && (
+                  <nav
+                    className="report-category-pagination"
+                    aria-label="Paginación de gastos por categoría"
+                  >
+                    <span className="text-xs text-muted-foreground" aria-live="polite">
+                      Categorías{" "}
+                      {Math.min(
+                        (safeCategoryPage - 1) * REPORT_CATEGORY_PAGE_SIZE + 1,
+                        expenseCategories.length,
+                      )}
+                      –
+                      {Math.min(
+                        safeCategoryPage * REPORT_CATEGORY_PAGE_SIZE,
+                        expenseCategories.length,
+                      )}{" "}
+                      de {expenseCategories.length}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="h-7 w-7"
+                        aria-label="Categorías anteriores"
+                        onClick={() => setCategoryPage((page) => Math.max(1, page - 1))}
+                        disabled={safeCategoryPage <= 1}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                      <span className="min-w-10 text-center text-xs tabular-nums">
+                        {safeCategoryPage}/{categoryPageCount}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="h-7 w-7"
+                        aria-label="Categorías siguientes"
+                        onClick={() =>
+                          setCategoryPage((page) => Math.min(categoryPageCount, page + 1))
+                        }
+                        disabled={safeCategoryPage >= categoryPageCount}
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </nav>
+                )}
               </CardContent>
             </Card>
           </section>
 
           <section
             aria-labelledby="report-summary-title"
-            className="rounded-xl border border-border/80 bg-card p-5 sm:p-6"
+            className="report-summary-section rounded-xl border border-border/80 bg-card p-3"
           >
-            <h2 id="report-summary-title" className="font-display text-xl font-semibold">
+            {effectiveStatus === "empty" && (
+              <p role="status" className="mb-1 text-xs font-medium text-muted-foreground">
+                No hay movimientos registrados en este período.
+              </p>
+            )}
+            <h2 id="report-summary-title" className="font-display text-base font-semibold">
               Resumen del período
             </h2>
             <p
-              className="mt-2 max-w-4xl text-sm leading-6 text-muted-foreground"
+              className="mt-1 max-w-4xl text-xs leading-5 text-muted-foreground"
               data-testid="report-summary"
             >
               {buildReportSummary(reportVisible.metrics)}
             </p>
-            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+            <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
               Este reporte interno es informativo y no constituye un comprobante fiscal ni un
               cálculo de utilidad. Los documentos anulados se excluyen.
             </p>
+          </section>
+
+          <section
+            className="reports-print-category-details"
+            aria-label="Detalle completo de gastos por categoría"
+          >
+            <h2>Detalle de gastos por categoría</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Categoría</th>
+                  <th>Importe</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenseCategories.map((category) => (
+                  <tr key={category.category}>
+                    <td>{category.displayLabel}</td>
+                    <td>{formatReportMoney(category.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
 
           <p data-testid="report-print-note" className="hidden text-xs print:block">
             Reporte informativo interno. No es un comprobante fiscal ni determina impuestos netos a
             pagar.
           </p>
-        </>
+        </div>
       )}
     </div>
   );

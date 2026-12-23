@@ -26,6 +26,8 @@ import {
   Package,
   RefreshCw,
   Power,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 import { BarcodeLabel, LabelSizeControls } from "@/components/BarcodeLabel";
@@ -93,6 +95,8 @@ const emptyForm: InventoryForm = {
   taxClassification: "pendiente",
 };
 
+const INVENTORY_PAGE_SIZE = 6;
+
 function genSku() {
   return "GS-" + Math.random().toString(36).slice(2, 8).toUpperCase();
 }
@@ -124,6 +128,7 @@ function InventoryPage() {
     >
   >({});
   const [q, setQ] = useState("");
+  const [catalogPage, setCatalogPage] = useState(1);
   const [barcodeItem, setBarcodeItem] = useState<InventoryItem | null>(null);
   const [savingLabelSettings, setSavingLabelSettings] = useState(false);
   const [pending, setPending] = useState(false);
@@ -433,9 +438,15 @@ function InventoryPage() {
 
   const normalizedQuery = normalizeCatalogValue(q);
   const filtered = items.filter((i) => getCatalogSearchText(i).includes(normalizedQuery));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / INVENTORY_PAGE_SIZE));
+  const currentPage = Math.min(catalogPage, pageCount);
+  const visibleItems = filtered.slice(
+    (currentPage - 1) * INVENTORY_PAGE_SIZE,
+    currentPage * INVENTORY_PAGE_SIZE,
+  );
 
   return (
-    <div>
+    <div className="module-no-scroll-root inventory-page-root" data-testid="inventory-page">
       <PageHeader
         title="Inventario de Productos"
         description="Administra productos, categorías, precios y disponibilidad del catálogo."
@@ -741,7 +752,10 @@ function InventoryPage() {
           placeholder="Buscar por SKU, nombre, categoría, marca o presentación…"
           aria-label="Buscar en el catálogo"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setCatalogPage(1);
+          }}
           className="pl-9"
         />
       </div>
@@ -765,7 +779,7 @@ function InventoryPage() {
           {q.trim() ? " encontrados" : " en el catálogo"}
         </p>
       )}
-      <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
+      <div className="inventory-table-wrap overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
         <table className="w-full min-w-[760px] text-sm" aria-label="Productos del inventario">
           <thead className="bg-muted/60 text-xs uppercase tracking-wider text-muted-foreground font-semibold">
             <tr>
@@ -804,7 +818,7 @@ function InventoryPage() {
                 </td>
               </tr>
             ) : (
-              filtered.map((i) => {
+              visibleItems.map((i) => {
                 return (
                   <tr key={i.id} className="hover:bg-muted/30 transition-colors">
                     <td
@@ -897,6 +911,40 @@ function InventoryPage() {
           </tbody>
         </table>
       </div>
+
+      {!loading && !loadError && filtered.length > 0 && (
+        <nav className="inventory-pagination" aria-label="Paginación del inventario">
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            Mostrando {(currentPage - 1) * INVENTORY_PAGE_SIZE + 1}–
+            {Math.min(currentPage * INVENTORY_PAGE_SIZE, filtered.length)} de {filtered.length}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Página anterior"
+              onClick={() => setCatalogPage((page) => Math.max(1, page - 1))}
+              disabled={currentPage <= 1}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="min-w-16 text-center text-xs tabular-nums" aria-current="page">
+              {currentPage} / {pageCount}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Página siguiente"
+              onClick={() => setCatalogPage((page) => Math.min(pageCount, page + 1))}
+              disabled={currentPage >= pageCount}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </nav>
+      )}
 
       <Dialog open={!!barcodeItem} onOpenChange={(o) => !o && setBarcodeItem(null)}>
         <DialogContent

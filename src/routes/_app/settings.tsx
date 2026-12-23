@@ -34,6 +34,7 @@ function toForm(settings: Settings): SettingsForm {
 }
 
 function SettingsPage() {
+  const [activeSection, setActiveSection] = useState<"business" | "labels" | "cache">("business");
   const [settings, setSettings, readStatus] = useSettings();
   const [form, setForm] = useState<SettingsForm>(() => toForm(settings));
   const [errors, setErrors] = useState<FormErrors>({});
@@ -167,10 +168,45 @@ function SettingsPage() {
   }[businessState];
 
   return (
-    <div>
+    <div className="module-no-scroll-root settings-page-root" data-testid="settings-page">
       <PageHeader title="Ajustes" description="Datos del negocio, impuesto y moneda." />
 
-      {readStatus !== "ready" && (
+      <div className="settings-sections" role="tablist" aria-label="Secciones de ajustes">
+        {(
+          [
+            ["business", "Negocio"],
+            ["labels", "Etiquetas"],
+            ["cache", "Caché local"],
+          ] as const
+        ).map(([section, label]) => (
+          <button
+            key={section}
+            type="button"
+            role="tab"
+            id={`settings-tab-${section}`}
+            aria-controls={`settings-panel-${section}`}
+            aria-selected={activeSection === section}
+            tabIndex={activeSection === section ? 0 : -1}
+            className="settings-section-tab"
+            onClick={() => setActiveSection(section)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const sections = ["business", "labels", "cache"] as const;
+              const currentIndex = sections.indexOf(activeSection);
+              const nextIndex =
+                (currentIndex + (event.key === "ArrowRight" ? 1 : sections.length - 1)) %
+                sections.length;
+              setActiveSection(sections[nextIndex]);
+              document.getElementById(`settings-tab-${sections[nextIndex]}`)?.focus();
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {readStatus !== "ready" && activeSection === "business" && (
         <p
           className="mb-4 max-w-xl rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
           role="status"
@@ -182,6 +218,11 @@ function SettingsPage() {
       )}
 
       <form
+        id="settings-panel-business"
+        role="tabpanel"
+        aria-labelledby="settings-tab-business"
+        tabIndex={0}
+        hidden={activeSection !== "business"}
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -308,7 +349,14 @@ function SettingsPage() {
         </div>
       </form>
 
-      <div className="max-w-xl mt-6">
+      <div
+        id="settings-panel-labels"
+        role="tabpanel"
+        aria-labelledby="settings-tab-labels"
+        tabIndex={0}
+        className="settings-labels-section max-w-xl mt-6"
+        hidden={activeSection !== "labels"}
+      >
         <h3 className="font-display text-lg mb-2">Etiquetas de código de barras</h3>
         <p className="mb-3 text-sm text-muted-foreground">
           Los cambios se guardan tras cada ajuste. Si falla el guardado, puedes volver a intentarlo.
@@ -320,7 +368,14 @@ function SettingsPage() {
         />
       </div>
 
-      <div className="rounded-lg border border-border bg-card p-6 max-w-xl mt-6">
+      <div
+        id="settings-panel-cache"
+        role="tabpanel"
+        aria-labelledby="settings-tab-cache"
+        tabIndex={0}
+        className="rounded-lg border border-border bg-card p-4 max-w-xl mt-6"
+        hidden={activeSection !== "cache"}
+      >
         <h3 className="font-display text-lg">Caché local</h3>
         <p className="text-sm text-muted-foreground mt-1">
           Borra solo las listas guardadas en este navegador (clientes, inventario, ventas y

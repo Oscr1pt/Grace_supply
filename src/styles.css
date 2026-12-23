@@ -468,6 +468,248 @@ main:has(.sales-page-root) > div {
   display: none;
 }
 
+.reports-print-category-details {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  main:has(.module-no-scroll-root) {
+    height: 100svh;
+    min-height: 100svh;
+    overflow: hidden;
+  }
+
+  main:has(.module-no-scroll-root) > div {
+    display: flex;
+    height: 100%;
+    max-height: 100%;
+    flex-direction: column;
+    overflow: hidden;
+    padding-block: 0.75rem;
+  }
+
+  .module-no-scroll-root {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.65rem;
+    overflow: hidden;
+  }
+
+  .module-no-scroll-header {
+    flex: none;
+  }
+
+  .module-no-scroll-header > div {
+    margin-bottom: 0 !important;
+    padding-bottom: 0.6rem;
+  }
+
+  .settings-page-root > .mb-6,
+  .inventory-page-root > .mb-6 {
+    margin-bottom: 0 !important;
+    padding-bottom: 0.6rem;
+  }
+
+  .settings-sections {
+    display: flex;
+    flex: none;
+    gap: 0.35rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-section-tab {
+    min-height: 2.35rem;
+    padding-inline: 0.9rem;
+    border-bottom: 2px solid transparent;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .settings-section-tab[aria-selected="true"] {
+    border-bottom-color: #d4af37;
+    color: var(--foreground);
+  }
+
+  .settings-section-tab:focus-visible {
+    outline: 2px solid #d4af37;
+    outline-offset: -2px;
+  }
+
+  .settings-page-root > [role="tabpanel"] {
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+    margin-top: 0 !important;
+  }
+
+  .inventory-page-root > .relative {
+    flex: none;
+    margin-bottom: 0.5rem;
+  }
+
+  .inventory-page-root > [role="status"] {
+    flex: none;
+    margin-bottom: 0;
+  }
+
+  .inventory-table-wrap {
+    min-height: 0;
+    flex: 1;
+  }
+
+  .inventory-pagination {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-top: 0.3rem;
+  }
+
+  .reports-no-scroll-root > .reports-interactive-controls {
+    flex: none;
+  }
+
+  .reports-screen-content {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    overflow: hidden;
+  }
+
+  .reports-state-panel {
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+  }
+
+  .report-metrics-grid {
+    min-height: 0;
+  }
+
+  .report-metric-header {
+    padding: 0.55rem 0.65rem 0.15rem;
+  }
+
+  .report-metric-content {
+    padding: 0.15rem 0.65rem 0.55rem;
+  }
+
+  .reports-chart-grid {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .report-print-chart-card {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .report-chart-header {
+    flex: none;
+    padding: 0.55rem 0.65rem 0.2rem;
+  }
+
+  .report-chart-content {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    padding: 0.15rem 0.5rem 0.35rem;
+  }
+
+  .report-chart-container {
+    height: 100%;
+    min-height: 7.5rem;
+    flex: 1;
+  }
+
+  .report-category-pagination {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+
+  .report-summary-section {
+    min-height: 0;
+  }
+
+  .reports-print-category-details {
+    display: none;
+  }
+}
+
+@media print {
+  .report-category-pagination {
+    display: none !important;
+  }
+
+  .reports-screen-content .report-metric-header {
+    padding: 0.75rem 1.5rem 0.5rem;
+  }
+
+  .reports-screen-content .report-metric-content {
+    padding: 0.5rem 1.5rem 1.5rem;
+  }
+
+  .reports-screen-content .report-chart-header {
+    padding: 1.5rem 1.5rem 0.5rem;
+  }
+
+  .reports-screen-content .report-chart-content {
+    padding: 0.5rem 1.5rem 1.5rem;
+  }
+
+  .reports-no-scroll-root,
+  .reports-no-scroll-root .reports-screen-content {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .reports-no-scroll-root .report-print-chart-card {
+    display: block;
+    overflow: visible !important;
+  }
+
+  .reports-no-scroll-root .report-chart-container {
+    height: 260px !important;
+  }
+
+  .reports-print-category-details {
+    display: block !important;
+    margin-top: 1rem;
+    break-before: page;
+    color: #111;
+  }
+
+  .reports-print-category-details table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .reports-print-category-details th,
+  .reports-print-category-details td {
+    border-bottom: 1px solid #ccc;
+    padding: 0.35rem 0.5rem;
+    text-align: left;
+  }
+
+  .reports-print-category-details th:last-child,
+  .reports-print-category-details td:last-child {
+    text-align: right;
+  }
+}
+
 @media print {
   body:has(.business-report-print-root) > *:not(:has(.business-report-print-root)) {
     display: none !important;
