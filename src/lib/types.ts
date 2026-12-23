@@ -69,6 +69,30 @@ export type SaleLine = {
   taxClassification?: "gravado" | "exento" | "pendiente";
 };
 
+export type SalePaymentMethod = "efectivo" | "tarjeta" | "transferencia" | "credito";
+
+/** Amounts remain decimal strings at the API boundary to preserve cents. */
+export type SalePaymentAllocation = {
+  method: SalePaymentMethod;
+  amount: string;
+};
+
+export type SalePaymentAllocationInput = SalePaymentAllocation;
+
+export type PostSaleRequest = Record<string, unknown> & {
+  idempotency_key: string;
+  client_id: string | null;
+  walk_in_name?: string | null;
+  payment_type?: "contado" | "credito";
+  due_date?: string | null;
+  lines: Array<{
+    item_id: string;
+    quantity: number;
+    expected_unit_price: string;
+  }>;
+  payment_allocations?: SalePaymentAllocationInput[];
+};
+
 export type Sale = {
   id: string;
   receiptNo: string;
@@ -83,6 +107,7 @@ export type Sale = {
   taxCalculationEnabled?: boolean;
   receiptMode?: "internal";
   paymentType?: "contado" | "credito";
+  paymentAllocations?: SalePaymentAllocation[];
   dueDate?: string;
   createdAt: string;
   voidedAt?: string;

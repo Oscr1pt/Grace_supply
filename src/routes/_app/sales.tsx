@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
 import { useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
-import type { Sale, SaleLine } from "@/lib/types";
+import type { PostSaleRequest, Sale, SaleLine, SalePaymentAllocation } from "@/lib/types";
+import { parseSalePaymentAllocations, salePaymentMethodLabel } from "@/lib/salePayments.js";
 import { isReceiptPolicyApplicable, receiptPolicyCopy } from "@/lib/receiptPolicy.js";
 import { PageHeader } from "@/components/PageHeader";
 import { SaleBarcodeInput } from "@/components/SaleBarcodeInput";
@@ -415,10 +416,10 @@ function SalesPage() {
       }
       idempotencyKey = requestKey.current ?? globalThis.crypto.randomUUID();
       requestKey.current = idempotencyKey;
-      const request = {
+      const request: PostSaleRequest = {
         idempotency_key: idempotencyKey,
         client_id: customerMode === "registered" ? clientId : null,
-        walk_in_name: customerMode === "occasional" ? walkInName.trim() : null,
+        walk_in_name: customerMode === "occasional" ? walkInName.trim() || null : null,
         payment_type: paymentType,
         due_date: paymentType === "credito" ? dueDate || null : null,
         lines: lines.map((line) => ({
@@ -437,6 +438,15 @@ function SalesPage() {
       });
       setPendingOperationType("sale");
       const result = await postBusinessOperation("sale", request);
+      let paymentAllocations: SalePaymentAllocation[];
+      try {
+        paymentAllocations = parseSalePaymentAllocations(result.payment_allocations);
+      } catch {
+        throw new PersistenceError(
+          "uncertain",
+          "La venta respondió, pero su desglose de pago no se pudo validar. Reconcilia antes de repetir.",
+        );
+      }
       clearPendingBusinessOperation(window.sessionStorage, user.authUserId, idempotencyKey);
       requestKey.current = null;
       setPendingOperationType(null);
@@ -467,6 +477,7 @@ function SalesPage() {
         tax: Number(result.tax),
         total: Number(result.total),
         paymentType: result.payment_type === "credito" ? "credito" : "contado",
+        paymentAllocations,
         dueDate: typeof result.due_date === "string" ? result.due_date : undefined,
         createdAt:
           typeof result.created_at === "string" ? result.created_at : new Date().toISOString(),
@@ -532,6 +543,7 @@ function SalesPage() {
         tax: Number(result.tax),
         total: Number(result.total),
         paymentType: result.payment_type === "credito" ? "credito" : "contado",
+        paymentAllocations: parseSalePaymentAllocations(result.payment_allocations),
         dueDate: typeof result.due_date === "string" ? result.due_date : undefined,
         createdAt:
           typeof result.created_at === "string" ? result.created_at : new Date().toISOString(),
@@ -909,12 +921,15 @@ function SalesPage() {
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      <Label htmlFor="sale-walk-in-name">Nombre del cliente ocasional</Label>
+                      <Label htmlFor="sale-walk-in-name">
+                        Nombre del cliente ocasional (opcional)
+                      </Label>
                       <Input
                         id="sale-walk-in-name"
                         value={walkInName}
                         maxLength={160}
                         autoComplete="name"
+                        placeholder="Consumidor final"
                         aria-invalid={Boolean(saleValidationErrors.walkInName)}
                         aria-describedby={
                           saleValidationErrors.walkInName
@@ -927,7 +942,8 @@ function SalesPage() {
                         }}
                       />
                       <p id="sale-walk-in-name-help" className="text-xs text-muted-foreground">
-                        El nombre se conserva en esta venta y no crea una ficha en Clientes.
+                        Si lo dejas vacío, el recibo mostrará Consumidor final. Este nombre no crea
+                        una ficha en Clientes.
                       </p>
                       {saleValidationErrors.walkInName && (
                         <p
@@ -1566,6 +1582,16 @@ function ReceiptDialog({
                 <div className="font-mono text-sm">{sale.receiptNo}</div>
                 <div>{new Date(sale.createdAt).toLocaleString()}</div>
                 <div className="mt-1">{sale.paymentType === "credito" ? "Crédito" : "Contado"}</div>
+                {sale.paymentAllocations && sale.paymentAllocations.length > 0 && (
+                  <div className="mt-1 space-y-0.5">
+                    {sale.paymentAllocations.map((allocation) => (
+                      <div key={allocation.method}>
+                        {salePaymentMethodLabel(allocation.method)}:{" "}
+                        {fmtMoney(Number(allocation.amount), settings.currency)}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
             <table className="w-full text-xs mt-4">

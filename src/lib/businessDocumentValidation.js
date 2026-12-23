@@ -18,8 +18,7 @@ export function validateSaleDraft({
   const errors = {};
   if (customerMode === "occasional") {
     const name = typeof walkInName === "string" ? walkInName.trim() : "";
-    if (!name) errors.walkInName = "Escribe el nombre del cliente ocasional.";
-    else if (name.length > 160) errors.walkInName = "El nombre no puede superar 160 caracteres.";
+    if (name.length > 160) errors.walkInName = "El nombre no puede superar 160 caracteres.";
     if (paymentType !== "contado") {
       errors.paymentType = "Las ventas a clientes ocasionales solo se permiten al contado.";
     }

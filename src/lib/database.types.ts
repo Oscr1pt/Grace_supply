@@ -129,6 +129,17 @@ export type Database = {
         "receipt_no" | "subtotal" | "total",
         [FK<"sales_client_id_fkey", "client_id", "clients">]
       >;
+      sale_payment_allocations: Table<
+        {
+          id: UUID;
+          sale_id: UUID;
+          method: "efectivo" | "tarjeta" | "transferencia" | "credito";
+          amount: Numeric;
+          created_at: string;
+        },
+        "sale_id" | "method" | "amount",
+        [FK<"sale_payment_allocations_sale_id_fkey", "sale_id", "sales">]
+      >;
       sale_lines: Table<
         TimestampRow & {
           sale_id: UUID;

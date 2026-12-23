@@ -26,6 +26,7 @@ let failAdjustItemId;
 let testSettings;
 const extraSalesItems = [];
 const extraClients = [];
+const extraLegacySales = [];
 
 const integration = test.describe("local atomic financial operations", { skip: !enabled }, () => {
   before(async () => {
@@ -238,11 +239,17 @@ const integration = test.describe("local atomic financial operations", { skip: !
             await service.from("credit_payments").delete().eq("client_credit_id", credit.id);
             await service.from("client_credits").delete().eq("id", credit.id);
           }
+          await service.from("sale_payment_allocations").delete().eq("sale_id", saleId);
           await service.from("sale_lines").delete().eq("sale_id", saleId);
           await service.from("sales").delete().eq("id", saleId);
         }
         await service.from("inventory").delete().eq("id", id);
       }
+    }
+    for (const saleId of extraLegacySales) {
+      await service.from("sale_payment_allocations").delete().eq("sale_id", saleId);
+      await service.from("sale_lines").delete().eq("sale_id", saleId);
+      await service.from("sales").delete().eq("id", saleId);
     }
     if (extraClients.length) await service.from("clients").delete().in("id", extraClients);
     if (clientId) await service.from("clients").delete().eq("id", clientId);
@@ -628,6 +635,7 @@ const integration = test.describe("local atomic financial operations", { skip: !
     assert.ifError(sale.error);
     assert.equal(sale.data.total, "100.00");
     assert.ok(sale.data.client_credit_id);
+    assert.deepEqual(sale.data.payment_allocations, [{ method: "credito", amount: "100.00" }]);
     const saleReplay = await actor.rpc("post_sale", { p_request: saleRequest });
     assert.ifError(saleReplay.error);
     assert.deepEqual(saleReplay.data, sale.data);
@@ -1718,7 +1726,9 @@ const integration = test.describe("local atomic financial operations", { skip: !
           (record) =>
             record.client_name === name &&
             record.client_name_snapshot === name &&
-            record.client_id === null,
+            record.client_id === null &&
+            record.payment_allocations.length === 1 &&
+            record.payment_allocations[0].method === "efectivo",
         ),
       );
 
@@ -1761,21 +1771,289 @@ const integration = test.describe("local atomic financial operations", { skip: !
         .eq("idempotency_key", creditKey);
       assert.equal(rejectedOperation.data.length, 0);
 
+      const blankNameKey = crypto.randomUUID();
+      const blankNameRequest = {
+        idempotency_key: blankNameKey,
+        client_id: null,
+        walk_in_name: "   ",
+        payment_type: "contado",
+        lines: [{ item_id: walkInItemId, quantity: 1, expected_unit_price: "100.05" }],
+      };
       const blankName = await actor.rpc("post_sale", {
+        p_request: blankNameRequest,
+      });
+      assert.ifError(blankName.error);
+      assert.equal(blankName.data.client_id, null);
+      assert.equal(blankName.data.client_name_snapshot, "Consumidor final");
+      assert.equal(blankName.data.payment_allocations[0].method, "efectivo");
+      const blankReplay = await actor.rpc("post_sale", {
         p_request: {
-          idempotency_key: crypto.randomUUID(),
+          ...blankNameRequest,
           client_id: null,
-          walk_in_name: "   ",
-          payment_type: "contado",
-          lines: [{ item_id: walkInItemId, quantity: 1, expected_unit_price: "100.05" }],
+          walk_in_name: null,
         },
       });
-      assert.equal(blankName.error?.code, "22023");
+      assert.ifError(blankReplay.error);
+      assert.equal(blankReplay.data.sale_id, blankName.data.sale_id);
     } finally {
       await service
         .from("settings")
         .update({ tax_calculation_enabled: snapshot.data.tax_calculation_enabled })
         .eq("id", testSettings.id);
+    }
+  });
+
+  test("mixed sale allocations are exact, canonical for idempotency, partial-credit safe and permission protected", async () => {
+    const actor = await signedIn(employee);
+    const seeded = await service.from("inventory").update({ quantity: 8 }).eq("id", itemId);
+    assert.ifError(seeded.error);
+    const key = crypto.randomUUID();
+    const request = {
+      idempotency_key: key,
+      client_id: clientId,
+      payment_type: "contado",
+      payment_allocations: [
+        { method: "tarjeta", amount: "60.00" },
+        { method: "efectivo", amount: "40.00" },
+      ],
+      lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+    };
+    const sale = await actor.rpc("post_sale", { p_request: request });
+    assert.ifError(sale.error);
+    assert.equal(sale.data.total, "100.00");
+    assert.deepEqual(sale.data.payment_allocations, [
+      { method: "efectivo", amount: "40.00" },
+      { method: "tarjeta", amount: "60.00" },
+    ]);
+
+    const replay = await actor.rpc("post_sale", {
+      p_request: { ...request, payment_allocations: [...request.payment_allocations].reverse() },
+    });
+    assert.ifError(replay.error);
+    assert.deepEqual(replay.data, sale.data);
+
+    const allocations = await service
+      .from("sale_payment_allocations")
+      .select("method,amount")
+      .eq("sale_id", sale.data.sale_id)
+      .order("method");
+    assert.ifError(allocations.error);
+    assert.deepEqual(allocations.data, [
+      { method: "efectivo", amount: 40 },
+      { method: "tarjeta", amount: 60 },
+    ]);
+    const history = await actor.rpc("search_sales_history", {
+      p_search: sale.data.receipt_no,
+      p_page: 1,
+    });
+    assert.ifError(history.error);
+    assert.deepEqual(history.data.records[0].payment_allocations, sale.data.payment_allocations);
+
+    const historical = await service
+      .from("sales")
+      .insert({
+        receipt_no: `GS-LEGACY-${suffix}`,
+        client_id: clientId,
+        subtotal: 7.25,
+        tax_rate: 0,
+        tax: 0,
+        total: 7.25,
+        payment_type: "contado",
+        tax_policy_version: "chg25-test-fixture",
+        tax_calculation_enabled: false,
+        tax_receipt_mode: "internal",
+      })
+      .select("id")
+      .single();
+    assert.ifError(historical.error);
+    extraLegacySales.push(historical.data.id);
+    const legacyHistory = await actor.rpc("search_sales_history", {
+      p_search: `GS-LEGACY-${suffix}`,
+      p_page: 1,
+    });
+    assert.ifError(legacyHistory.error);
+    assert.deepEqual(legacyHistory.data.records[0].payment_allocations, []);
+
+    const directInsert = await actor.from("sale_payment_allocations").insert({
+      sale_id: sale.data.sale_id,
+      method: "transferencia",
+      amount: 1,
+    });
+    assert.equal(directInsert.error?.code, "42501");
+    const directUpdate = await actor
+      .from("sale_payment_allocations")
+      .update({ amount: 1 })
+      .eq("sale_id", sale.data.sale_id);
+    assert.equal(directUpdate.error?.code, "42501");
+    const directDelete = await actor
+      .from("sale_payment_allocations")
+      .delete()
+      .eq("sale_id", sale.data.sale_id);
+    assert.equal(directDelete.error?.code, "42501");
+    const adminRead = await (
+      await signedIn(admin)
+    )
+      .from("sale_payment_allocations")
+      .select("method,amount")
+      .eq("sale_id", sale.data.sale_id);
+    assert.ifError(adminRead.error);
+    assert.equal(adminRead.data.length, 2);
+    const forbiddenRead = await (
+      await signedIn(noSalesEmployee)
+    )
+      .from("sale_payment_allocations")
+      .select("sale_id,method,amount");
+    assert.ifError(forbiddenRead.error);
+    assert.equal(forbiddenRead.data.length, 0);
+
+    const changed = await actor.rpc("post_sale", {
+      p_request: {
+        ...request,
+        payment_allocations: [
+          { method: "efectivo", amount: "39.00" },
+          { method: "tarjeta", amount: "61.00" },
+        ],
+      },
+    });
+    assert.equal(changed.error?.code, "23505");
+
+    const creditKey = crypto.randomUUID();
+    const mixedCredit = await actor.rpc("post_sale", {
+      p_request: {
+        idempotency_key: creditKey,
+        client_id: clientId,
+        payment_allocations: [
+          { method: "credito", amount: "25.00" },
+          { method: "efectivo", amount: "75.00" },
+        ],
+        due_date: "2027-01-05",
+        lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+      },
+    });
+    assert.ifError(mixedCredit.error);
+    assert.equal(mixedCredit.data.payment_type, "credito");
+    assert.equal(mixedCredit.data.credit_amount, "25.00");
+    const credit = await service
+      .from("client_credits")
+      .select("total,paid,balance,due_date")
+      .eq("id", mixedCredit.data.client_credit_id)
+      .single();
+    assert.ifError(credit.error);
+    assert.deepEqual(credit.data, { total: 25, paid: 0, balance: 25, due_date: "2027-01-05" });
+    const immediatePayments = await service
+      .from("credit_payments")
+      .select("id")
+      .eq("client_credit_id", mixedCredit.data.client_credit_id);
+    assert.ifError(immediatePayments.error);
+    assert.equal(immediatePayments.data.length, 0);
+
+    const transferOnly = await actor.rpc("post_sale", {
+      p_request: {
+        idempotency_key: crypto.randomUUID(),
+        client_id: clientId,
+        payment_allocations: [{ method: "transferencia", amount: "100.00" }],
+        lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+      },
+    });
+    assert.ifError(transferOnly.error);
+    assert.deepEqual(transferOnly.data.payment_allocations, [
+      { method: "transferencia", amount: "100.00" },
+    ]);
+
+    const beforeInvalid = await service
+      .from("inventory")
+      .select("quantity")
+      .eq("id", itemId)
+      .single();
+    assert.ifError(beforeInvalid.error);
+    for (const paymentAllocations of [
+      [{ method: "efectivo", amount: "99.99" }],
+      [{ method: "efectivo", amount: "100.001" }],
+      [
+        { method: "efectivo", amount: "50.00" },
+        { method: "efectivo", amount: "50.00" },
+      ],
+      [{ method: "otro", amount: "100.00" }],
+    ]) {
+      const invalid = await actor.rpc("post_sale", {
+        p_request: {
+          idempotency_key: crypto.randomUUID(),
+          client_id: clientId,
+          payment_allocations: paymentAllocations,
+          lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+        },
+      });
+      assert.ok(invalid.error);
+    }
+    const walkInCredit = await actor.rpc("post_sale", {
+      p_request: {
+        idempotency_key: crypto.randomUUID(),
+        client_id: null,
+        walk_in_name: "Synthetic walk-in",
+        payment_allocations: [{ method: "credito", amount: "100.00" }],
+        lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+      },
+    });
+    assert.equal(walkInCredit.error?.code, "23514");
+    const afterInvalid = await service
+      .from("inventory")
+      .select("quantity")
+      .eq("id", itemId)
+      .single();
+    assert.equal(afterInvalid.data.quantity, beforeInvalid.data.quantity);
+  });
+
+  test("allocation totals match the server recalculated line-level ITBIS amount", async () => {
+    const actor = await signedIn(employee);
+    const settings = await service.from("settings").select("tax_calculation_enabled").single();
+    assert.ifError(settings.error);
+    const item = await service
+      .from("inventory")
+      .select("quantity,tax_classification")
+      .eq("id", itemId)
+      .single();
+    assert.ifError(item.error);
+
+    try {
+      const enabled = await service
+        .from("settings")
+        .update({ tax_calculation_enabled: true })
+        .eq("id", testSettings.id);
+      assert.ifError(enabled.error);
+      const taxable = await service
+        .from("inventory")
+        .update({ quantity: Math.max(item.data.quantity, 1), tax_classification: "gravado" })
+        .eq("id", itemId);
+      assert.ifError(taxable.error);
+
+      const sale = await actor.rpc("post_sale", {
+        p_request: {
+          idempotency_key: crypto.randomUUID(),
+          client_id: clientId,
+          payment_allocations: [
+            { method: "efectivo", amount: "100.00" },
+            { method: "tarjeta", amount: "18.00" },
+          ],
+          lines: [{ item_id: itemId, quantity: 1, expected_unit_price: "100.00" }],
+        },
+      });
+      assert.ifError(sale.error);
+      assert.equal(sale.data.subtotal, "100.00");
+      assert.equal(sale.data.tax, "18.00");
+      assert.equal(sale.data.total, "118.00");
+      assert.deepEqual(sale.data.payment_allocations, [
+        { method: "efectivo", amount: "100.00" },
+        { method: "tarjeta", amount: "18.00" },
+      ]);
+    } finally {
+      await service
+        .from("settings")
+        .update({ tax_calculation_enabled: settings.data.tax_calculation_enabled })
+        .eq("id", testSettings.id);
+      await service
+        .from("inventory")
+        .update({ quantity: item.data.quantity, tax_classification: item.data.tax_classification })
+        .eq("id", itemId);
     }
   });
 

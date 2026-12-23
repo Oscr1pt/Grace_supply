@@ -323,7 +323,7 @@ test("walk-in sale validation accepts a named cash customer without client regis
   );
 });
 
-test("walk-in sale validation requires a trimmed name of at most 160 characters and rejects credit", () => {
+test("walk-in sale validation accepts a blank optional name, caps supplied names and rejects credit", () => {
   const draft = {
     customerMode: "occasional",
     clientId: "",
@@ -334,7 +334,7 @@ test("walk-in sale validation requires a trimmed name of at most 160 characters 
     paymentType: "contado",
     dueDate: "",
   };
-  assert.match(validateSaleDraft({ ...draft, walkInName: "   " }).walkInName, /nombre/i);
+  assert.equal(validateSaleDraft({ ...draft, walkInName: "   " }).walkInName, undefined);
   assert.match(validateSaleDraft({ ...draft, walkInName: "n".repeat(161) }).walkInName, /160/);
   assert.match(validateSaleDraft({ ...draft, paymentType: "credito" }).paymentType, /contado/i);
 });

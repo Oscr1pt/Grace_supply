@@ -5,6 +5,7 @@ import { resolveHistoryDateRange } from "./historyDateRange.js";
 import { fromDb, supabase } from "./supabase";
 import type { Database } from "./database.types";
 import type { Purchase, PurchaseHistoryLine, Sale, SaleLine } from "./types";
+import { parseSalePaymentAllocations } from "./salePayments.js";
 import type { HistoryPeriod } from "./historyDateRange.js";
 
 export type SalesHistoryRecord = Sale & {
@@ -71,6 +72,7 @@ function mapSalesRecord(row: Record<string, unknown>): SalesHistoryRecord {
     taxPolicyVersion: typeof row.tax_policy_version === "string" ? row.tax_policy_version : null,
     taxCalculationEnabled: row.tax_calculation_enabled === true,
     paymentType: row.payment_type === "credito" ? "credito" : "contado",
+    paymentAllocations: parseSalePaymentAllocations(row.payment_allocations),
     dueDate: typeof row.due_date === "string" ? row.due_date : undefined,
     createdAt: String(row.created_at ?? ""),
     voidedAt: typeof row.voided_at === "string" ? row.voided_at : undefined,

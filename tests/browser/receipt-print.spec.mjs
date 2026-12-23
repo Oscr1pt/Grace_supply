@@ -8,7 +8,13 @@ for (const paper of ["a4", "thermal"]) {
     [50, false, true, true],
   ]) {
     test(`${paper}: ${count} productos`, async ({ page }, testInfo) => {
-      await page.goto("/tests/fixtures/receipt-print.html");
+      await page.goto("/");
+      await page.evaluate(async () => {
+        const { printSaleReceipt } = await import("/src/lib/receiptPrint.ts");
+        window.printSaleReceipt = printSaleReceipt;
+        document.body.innerHTML =
+          '<nav>Menú del sistema</nav><article id="receipt-print"></article><button>Cerrar</button>';
+      });
       await page.waitForFunction(() => typeof window.printSaleReceipt === "function");
       const copy = await page.evaluate(
         ({ paper, count, credit, tax, policy, receiptPolicyCopy }) => {
