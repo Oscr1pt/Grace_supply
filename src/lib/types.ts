@@ -147,6 +147,72 @@ export type PurchaseHistoryLine = {
 export type CreditStatus = "pendiente" | "parcial" | "pagada" | "vencida" | "anulada";
 export type PaymentMethod = "efectivo" | "transferencia" | "tarjeta" | "otro" | "cheque";
 
+export type CashMethod = PaymentMethod;
+export type CashSessionStatus = "open" | "closed";
+export type CashMovementDirection = "entrada" | "salida";
+export type CashSession = {
+  id: string;
+  businessDate: string;
+  openingAmount: string;
+  status: CashSessionStatus;
+  openedBy: string;
+  openedByName: string;
+  openedAt: string;
+  closedBy?: string;
+  closedByName?: string;
+  closedAt?: string;
+};
+export type CashMovement = {
+  id: string;
+  sessionId: string;
+  direction: CashMovementDirection;
+  method: CashMethod;
+  amount: string;
+  concept: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+};
+export type CashMethodCount = {
+  method: CashMethod;
+  expectedAmount: string;
+  verifiedAmount: string;
+  difference: string;
+};
+export type CashSessionClose = {
+  sessionId: string;
+  counts: CashMethodCount[];
+  creditSalesTotal: string;
+  annulmentsByMethod: Record<string, string>;
+  reason: string | null;
+  closedBy: string;
+  closedByName: string;
+  closedAt: string;
+};
+export type CashControlStatus = {
+  enabled: boolean;
+  businessDate: string;
+  session: CashSession | null;
+};
+export type CashSessionHistoryItem = CashSession & {
+  reason: string | null;
+  creditSalesTotal: string | null;
+  annulmentsByMethod: Record<string, string>;
+  counts: CashMethodCount[];
+  hasDifference: boolean;
+};
+export type CashSessionHistoryPage = {
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  items: CashSessionHistoryItem[];
+};
+export type CashSessionDetail = {
+  session: CashSession;
+  movements: CashMovement[];
+  closure: CashSessionClose | null;
+};
+
 export type ClientCredit = {
   id: string;
   saleId: string;
@@ -239,6 +305,7 @@ export type Settings = {
   taxPolicyApprovedAt?: string | null;
   taxPolicyApprovedBy?: string | null;
   taxReceiptMode?: "internal";
+  cashControlEnabled: boolean;
   currency: "DOP";
   /** Printed label size in millimeters */
   labelWidthMm: number;

@@ -54,6 +54,7 @@ import { HistoryFilterBar } from "@/components/HistoryFilterBar";
 import { HistoryPagination } from "@/components/HistoryPagination";
 import { loadSaleHistoryLines, useSalesHistory } from "@/lib/historyQueries";
 import type { HistoryPeriod } from "@/lib/historyDateRange.js";
+import { CashControlActions } from "@/components/CashControlActions";
 
 export const Route = createFileRoute("/_app/sales")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -795,438 +796,451 @@ function SalesPage() {
         title="Ventas"
         description="Emite recibos, controla ingresos y registra ventas a contado o crédito."
         actions={
-          <Dialog
-            open={open}
-            onOpenChange={(o) => {
-              if (!o && (needsReconciliation || pending || pendingOperationType === "sale")) return;
-              if (o && !canCreateSales) return;
-              if (o && taxPolicyState !== "approved") return;
-              setOpen(o);
-              if (!o) clearNewSaleIntent();
-            }}
-          >
-            {canCreateSales && (
-              <DialogTrigger asChild>
-                <Button
-                  disabled={taxPolicyState !== "approved" || Boolean(pendingOperationType)}
-                  className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
-                >
-                  <Plus className="h-4 w-4 mr-1.5" />{" "}
-                  {taxPolicyState === "approved" ? "Nueva venta" : "Ventas no disponibles"}
-                </Button>
-              </DialogTrigger>
-            )}
-            <DialogContent className="sale-entry-dialog max-w-3xl gap-3 overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Nueva venta</DialogTitle>
-              </DialogHeader>
-              <div className="sale-entry-body space-y-3">
-                {Object.keys(saleValidationErrors).length > 0 && (
-                  <Alert variant="destructive">
-                    <AlertTitle>Revisa los datos de la venta</AlertTitle>
-                    <AlertDescription>
-                      {Object.values(saleValidationErrors).map((message) => (
-                        <p key={message}>{message}</p>
-                      ))}
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {(clientsError || inventoryError) && (
-                  <Alert variant="destructive">
-                    <AlertTitle>No se pudo cargar la información necesaria</AlertTitle>
-                    <AlertDescription>
-                      {clientsError || inventoryError}
-                      <div className="mt-2 flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => void refreshClients()}>
-                          Reintentar clientes
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => void refreshInventory()}>
-                          Reintentar artículos
-                        </Button>
-                      </div>
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {clientsLoading && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    Cargando clientes autorizados…
-                  </p>
-                )}
-                {inventoryLoading && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    Cargando artículos activos y existencias…
-                  </p>
-                )}
-                <div className="sale-entry-fields grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
-                    <Select
-                      value={customerMode}
-                      onValueChange={(value) =>
-                        changeCustomerMode(value as "registered" | "occasional")
-                      }
-                    >
-                      <SelectTrigger id="sale-customer-mode">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="registered">Cliente registrado</SelectItem>
-                        <SelectItem value="occasional">Cliente ocasional</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {customerMode === "registered" ? (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="sale-client">Cliente activo</Label>
-                      <SearchableEntitySelect
-                        id="sale-client"
-                        options={clients.filter((client) => client.status === "activo")}
-                        value={clientId}
-                        onValueChange={(nextClientId) => {
-                          setClientId(nextClientId);
-                          setSaleValidationErrors({});
-                        }}
-                        getOptionValue={(client) => client.id}
-                        getSearchFields={(client) => [client.name, client.id]}
-                        renderOption={(client) => (
-                          <span className="flex min-w-0 flex-col">
-                            <span className="truncate">{client.name}</span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              ID {client.id.slice(0, 8)}
-                            </span>
-                          </span>
-                        )}
-                        renderValue={(client) => client.name}
-                        placeholder={
-                          clients.some((client) => client.status === "activo")
-                            ? "Elige un cliente"
-                            : "No hay clientes disponibles"
-                        }
-                        searchPlaceholder="Buscar por nombre o ID…"
-                        emptyMessage="No se encontraron clientes activos."
-                        aria-invalid={Boolean(saleValidationErrors.clientId)}
-                        aria-describedby={
-                          saleValidationErrors.clientId ? "sale-client-error" : undefined
-                        }
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        El UUID identifica al cliente aunque haya nombres iguales.
-                      </p>
-                      {saleValidationErrors.clientId && (
-                        <p id="sale-client-error" role="alert" className="text-xs text-destructive">
-                          {saleValidationErrors.clientId}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="sale-walk-in-name">
-                        Nombre del cliente ocasional (opcional)
-                      </Label>
-                      <Input
-                        id="sale-walk-in-name"
-                        value={walkInName}
-                        maxLength={160}
-                        autoComplete="name"
-                        placeholder="Consumidor final"
-                        aria-invalid={Boolean(saleValidationErrors.walkInName)}
-                        aria-describedby={
-                          saleValidationErrors.walkInName
-                            ? "sale-walk-in-name-error"
-                            : "sale-walk-in-name-help"
-                        }
-                        onChange={(event) => {
-                          setWalkInName(event.target.value);
-                          setSaleValidationErrors({});
-                        }}
-                      />
-                      <p id="sale-walk-in-name-help" className="text-xs text-muted-foreground">
-                        Si lo dejas vacío, el recibo mostrará Consumidor final. Este nombre no crea
-                        una ficha en Clientes.
-                      </p>
-                      {saleValidationErrors.walkInName && (
-                        <p
-                          id="sale-walk-in-name-error"
-                          role="alert"
-                          className="text-xs text-destructive"
-                        >
-                          {saleValidationErrors.walkInName}
-                        </p>
-                      )}
-                    </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <CashControlActions />
+            <Dialog
+              open={open}
+              onOpenChange={(o) => {
+                if (!o && (needsReconciliation || pending || pendingOperationType === "sale"))
+                  return;
+                if (o && !canCreateSales) return;
+                if (o && taxPolicyState !== "approved") return;
+                setOpen(o);
+                if (!o) clearNewSaleIntent();
+              }}
+            >
+              {canCreateSales && (
+                <DialogTrigger asChild>
+                  <Button
+                    disabled={taxPolicyState !== "approved" || Boolean(pendingOperationType)}
+                    className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                  >
+                    <Plus className="h-4 w-4 mr-1.5" />{" "}
+                    {taxPolicyState === "approved" ? "Nueva venta" : "Ventas no disponibles"}
+                  </Button>
+                </DialogTrigger>
+              )}
+              <DialogContent className="sale-entry-dialog max-w-3xl gap-3 overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Nueva venta</DialogTitle>
+                </DialogHeader>
+                <div className="sale-entry-body space-y-3">
+                  {Object.keys(saleValidationErrors).length > 0 && (
+                    <Alert variant="destructive">
+                      <AlertTitle>Revisa los datos de la venta</AlertTitle>
+                      <AlertDescription>
+                        {Object.values(saleValidationErrors).map((message) => (
+                          <p key={message}>{message}</p>
+                        ))}
+                      </AlertDescription>
+                    </Alert>
                   )}
-
-                  <div className="sale-entry-payment space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}
-                    >
-                      Método de pago
-                    </Label>
-                    {customerMode === "registered" ? (
+                  {(clientsError || inventoryError) && (
+                    <Alert variant="destructive">
+                      <AlertTitle>No se pudo cargar la información necesaria</AlertTitle>
+                      <AlertDescription>
+                        {clientsError || inventoryError}
+                        <div className="mt-2 flex gap-2">
+                          <Button size="sm" variant="outline" onClick={() => void refreshClients()}>
+                            Reintentar clientes
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void refreshInventory()}
+                          >
+                            Reintentar artículos
+                          </Button>
+                        </div>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {clientsLoading && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Cargando clientes autorizados…
+                    </p>
+                  )}
+                  {inventoryLoading && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Cargando artículos activos y existencias…
+                    </p>
+                  )}
+                  <div className="sale-entry-fields grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
                       <Select
-                        value={paymentType}
-                        onValueChange={(value) => {
-                          setPaymentType(value as "contado" | "credito");
-                          setSaleValidationErrors({});
-                        }}
+                        value={customerMode}
+                        onValueChange={(value) =>
+                          changeCustomerMode(value as "registered" | "occasional")
+                        }
                       >
-                        <SelectTrigger id="sale-payment-type">
+                        <SelectTrigger id="sale-customer-mode">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="contado">Contado (Inmediato)</SelectItem>
-                          <SelectItem value="credito">Crédito (Genera Deuda)</SelectItem>
+                          <SelectItem value="registered">Cliente registrado</SelectItem>
+                          <SelectItem value="occasional">Cliente ocasional</SelectItem>
                         </SelectContent>
                       </Select>
-                    ) : (
-                      <p
-                        id="sale-payment-type"
-                        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
-                      >
-                        Contado (Inmediato)
-                      </p>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {customerMode === "registered"
-                        ? "El crédito requiere un cliente registrado y activo."
-                        : "Las ventas a clientes ocasionales solo se permiten al contado."}
-                    </p>
-                    {saleValidationErrors.paymentType && (
-                      <p role="alert" className="text-xs text-destructive">
-                        {saleValidationErrors.paymentType}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {paymentType === "credito" && (
-                  <div className="p-3 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/5 space-y-2">
-                    <div className="text-xs font-semibold text-[#D4AF37] uppercase tracking-wider">
-                      Venta a Crédito — Cuenta por Cobrar
                     </div>
-                    <div className="space-y-1">
-                      <Label htmlFor="sale-due-date" className="text-xs">
-                        Fecha de vencimiento (opcional)
+
+                    {customerMode === "registered" ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sale-client">Cliente activo</Label>
+                        <SearchableEntitySelect
+                          id="sale-client"
+                          options={clients.filter((client) => client.status === "activo")}
+                          value={clientId}
+                          onValueChange={(nextClientId) => {
+                            setClientId(nextClientId);
+                            setSaleValidationErrors({});
+                          }}
+                          getOptionValue={(client) => client.id}
+                          getSearchFields={(client) => [client.name, client.id]}
+                          renderOption={(client) => (
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate">{client.name}</span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                ID {client.id.slice(0, 8)}
+                              </span>
+                            </span>
+                          )}
+                          renderValue={(client) => client.name}
+                          placeholder={
+                            clients.some((client) => client.status === "activo")
+                              ? "Elige un cliente"
+                              : "No hay clientes disponibles"
+                          }
+                          searchPlaceholder="Buscar por nombre o ID…"
+                          emptyMessage="No se encontraron clientes activos."
+                          aria-invalid={Boolean(saleValidationErrors.clientId)}
+                          aria-describedby={
+                            saleValidationErrors.clientId ? "sale-client-error" : undefined
+                          }
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          El UUID identifica al cliente aunque haya nombres iguales.
+                        </p>
+                        {saleValidationErrors.clientId && (
+                          <p
+                            id="sale-client-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {saleValidationErrors.clientId}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sale-walk-in-name">
+                          Nombre del cliente ocasional (opcional)
+                        </Label>
+                        <Input
+                          id="sale-walk-in-name"
+                          value={walkInName}
+                          maxLength={160}
+                          autoComplete="name"
+                          placeholder="Consumidor final"
+                          aria-invalid={Boolean(saleValidationErrors.walkInName)}
+                          aria-describedby={
+                            saleValidationErrors.walkInName
+                              ? "sale-walk-in-name-error"
+                              : "sale-walk-in-name-help"
+                          }
+                          onChange={(event) => {
+                            setWalkInName(event.target.value);
+                            setSaleValidationErrors({});
+                          }}
+                        />
+                        <p id="sale-walk-in-name-help" className="text-xs text-muted-foreground">
+                          Si lo dejas vacío, el recibo mostrará Consumidor final. Este nombre no
+                          crea una ficha en Clientes.
+                        </p>
+                        {saleValidationErrors.walkInName && (
+                          <p
+                            id="sale-walk-in-name-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {saleValidationErrors.walkInName}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="sale-entry-payment space-y-1.5 sm:col-span-2">
+                      <Label
+                        htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}
+                      >
+                        Método de pago
                       </Label>
-                      <Input
-                        id="sale-due-date"
-                        type="date"
-                        aria-invalid={Boolean(saleValidationErrors.dueDate)}
-                        aria-describedby="sale-due-date-error"
-                        value={dueDate}
-                        onChange={(e) => {
-                          setDueDate(e.target.value);
-                          setSaleValidationErrors({});
-                        }}
-                        className="h-9"
-                      />
-                      {saleValidationErrors.dueDate && (
-                        <p
-                          id="sale-due-date-error"
-                          role="alert"
-                          className="text-xs text-destructive"
+                      {customerMode === "registered" ? (
+                        <Select
+                          value={paymentType}
+                          onValueChange={(value) => {
+                            setPaymentType(value as "contado" | "credito");
+                            setSaleValidationErrors({});
+                          }}
                         >
-                          {saleValidationErrors.dueDate}
+                          <SelectTrigger id="sale-payment-type">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="contado">Contado (Inmediato)</SelectItem>
+                            <SelectItem value="credito">Crédito (Genera Deuda)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <p
+                          id="sale-payment-type"
+                          className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
+                        >
+                          Contado (Inmediato)
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {customerMode === "registered"
+                          ? "El crédito requiere un cliente registrado y activo."
+                          : "Las ventas a clientes ocasionales solo se permiten al contado."}
+                      </p>
+                      {saleValidationErrors.paymentType && (
+                        <p role="alert" className="text-xs text-destructive">
+                          {saleValidationErrors.paymentType}
                         </p>
                       )}
                     </div>
                   </div>
-                )}
 
-                <div className="rounded-md border border-border">
-                  <SaleBarcodeInput
-                    disabled={pending || needsReconciliation || !canCreateSales}
-                    onScan={scanProduct}
-                  />
-                  <div className="sale-entry-manual p-3 flex gap-2 border-b border-border bg-muted/30">
-                    <SearchableEntitySelect
-                      options={inventory}
-                      value={pickItem}
-                      onValueChange={setPickItem}
-                      getOptionValue={(item) => item.id}
-                      getSearchFields={(item) => [item.name, item.sku, item.id]}
-                      isOptionDisabled={(item) => Number(item.quantity) < 1}
-                      renderOption={(item) => (
-                        <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium">{item.name}</span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {item.sku} · ID {item.id.slice(0, 8)}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-xs text-muted-foreground">
-                            {Number(item.quantity) > 0
-                              ? `${item.quantity} disponibles`
-                              : "Sin existencia"}
-                            {" · "}
-                            {fmtMoney(item.price, settings.currency)}
-                          </span>
-                        </span>
-                      )}
-                      renderValue={(item) => `${item.sku} — ${item.name}`}
-                      placeholder="Selecciona producto para agregar"
-                      searchPlaceholder="Buscar por nombre, SKU o código…"
-                      emptyMessage="No se encontraron productos."
-                      className="min-w-0 flex-1"
-                    />
-                    <Button
-                      onClick={() => {
-                        const item = inventory.find((product) => product.id === pickItem);
-                        if (!item) return;
-                        const error = addLine(item);
-                        if (error) toast.error(error);
-                        else setPickItem("");
-                      }}
-                      disabled={!pickItem}
-                      className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
-                    >
-                      <Plus /> Agregar
-                    </Button>
-                  </div>
-                  {lines.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-muted-foreground">
-                      {inventory.length === 0
-                        ? "No hay artículos activos disponibles para vender."
-                        : "Sin artículos agregados."}
-                    </div>
-                  ) : (
-                    <div
-                      className="sale-entry-products"
-                      tabIndex={0}
-                      role="region"
-                      aria-label="Productos agregados"
-                    >
-                      <table className="w-full table-fixed text-sm">
-                        <thead className="text-xs uppercase tracking-wider text-muted-foreground">
-                          <tr>
-                            <th className="text-left px-3 py-2">Producto</th>
-                            <th className="text-right px-3 py-2 w-24">Precio</th>
-                            <th className="text-right px-3 py-2 w-20">Cant.</th>
-                            <th className="text-right px-3 py-2 w-28">Total</th>
-                            <th className="px-3 py-2 w-10"></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {lines.map((l) => (
-                            <tr key={l.itemId} className="border-t border-border">
-                              <td className="px-3 py-2">
-                                <div className="truncate font-medium" title={l.name}>
-                                  {l.name}
-                                </div>
-                                <div
-                                  className="truncate text-xs text-muted-foreground font-mono"
-                                  title={l.sku}
-                                >
-                                  {l.sku}
-                                </div>
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono">
-                                {fmtMoney(l.unitPrice, settings.currency)}
-                              </td>
-                              <td className="px-3 py-2 text-right">
-                                <Input
-                                  type="number"
-                                  min={1}
-                                  max={
-                                    inventory.find((item) => item.id === l.itemId)?.quantity ?? 1
-                                  }
-                                  value={l.quantity}
-                                  onChange={(e) => setQty(l.itemId, +e.target.value)}
-                                  className="h-8 w-16 max-w-full ml-auto text-right"
-                                  aria-label={`Cantidad de ${l.name}`}
-                                />
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono">
-                                {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
-                              </td>
-                              <td className="px-3 py-2">
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="size-7"
-                                  aria-label={`Quitar ${l.name}`}
-                                  onClick={() => removeLine(l.itemId)}
-                                >
-                                  <X className="h-4 w-4" />
-                                </Button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                  {paymentType === "credito" && (
+                    <div className="p-3 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/5 space-y-2">
+                      <div className="text-xs font-semibold text-[#D4AF37] uppercase tracking-wider">
+                        Venta a Crédito — Cuenta por Cobrar
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="sale-due-date" className="text-xs">
+                          Fecha de vencimiento (opcional)
+                        </Label>
+                        <Input
+                          id="sale-due-date"
+                          type="date"
+                          aria-invalid={Boolean(saleValidationErrors.dueDate)}
+                          aria-describedby="sale-due-date-error"
+                          value={dueDate}
+                          onChange={(e) => {
+                            setDueDate(e.target.value);
+                            setSaleValidationErrors({});
+                          }}
+                          className="h-9"
+                        />
+                        {saleValidationErrors.dueDate && (
+                          <p
+                            id="sale-due-date-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {saleValidationErrors.dueDate}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
-                </div>
 
-                {saleValidationErrors.lines && (
-                  <p role="alert" className="px-3 pb-3 text-xs text-destructive">
-                    {saleValidationErrors.lines}
-                  </p>
-                )}
-                <div className="ml-auto w-full sm:w-64 space-y-1 text-sm">
-                  <Row label="Subtotal" value={fmtMoney(subtotal, settings.currency)} />
-                  <Row
-                    label={`ITBIS (${taxPolicyConfig.enabled ? taxPolicyConfig.rate : 0}%)`}
-                    value={fmtMoney(tax, settings.currency)}
-                  />
-                  <div className="h-px bg-border my-1" />
-                  <Row label="Estimado" value={fmtMoney(total, settings.currency)} bold />
-                  {taxPolicyConfig.enabled &&
-                    lines.some((line) => line.taxClassification === "pendiente") && (
-                      <p className="text-xs text-destructive" role="alert">
-                        Hay productos pendientes de clasificación. Clasifícalos antes de confirmar.
-                      </p>
+                  <div className="rounded-md border border-border">
+                    <SaleBarcodeInput
+                      disabled={pending || needsReconciliation || !canCreateSales}
+                      onScan={scanProduct}
+                    />
+                    <div className="sale-entry-manual p-3 flex gap-2 border-b border-border bg-muted/30">
+                      <SearchableEntitySelect
+                        options={inventory}
+                        value={pickItem}
+                        onValueChange={setPickItem}
+                        getOptionValue={(item) => item.id}
+                        getSearchFields={(item) => [item.name, item.sku, item.id]}
+                        isOptionDisabled={(item) => Number(item.quantity) < 1}
+                        renderOption={(item) => (
+                          <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium">{item.name}</span>
+                              <span className="block truncate text-xs text-muted-foreground">
+                                {item.sku} · ID {item.id.slice(0, 8)}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              {Number(item.quantity) > 0
+                                ? `${item.quantity} disponibles`
+                                : "Sin existencia"}
+                              {" · "}
+                              {fmtMoney(item.price, settings.currency)}
+                            </span>
+                          </span>
+                        )}
+                        renderValue={(item) => `${item.sku} — ${item.name}`}
+                        placeholder="Selecciona producto para agregar"
+                        searchPlaceholder="Buscar por nombre, SKU o código…"
+                        emptyMessage="No se encontraron productos."
+                        className="min-w-0 flex-1"
+                      />
+                      <Button
+                        onClick={() => {
+                          const item = inventory.find((product) => product.id === pickItem);
+                          if (!item) return;
+                          const error = addLine(item);
+                          if (error) toast.error(error);
+                          else setPickItem("");
+                        }}
+                        disabled={!pickItem}
+                        className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                      >
+                        <Plus /> Agregar
+                      </Button>
+                    </div>
+                    {lines.length === 0 ? (
+                      <div className="p-8 text-center text-sm text-muted-foreground">
+                        {inventory.length === 0
+                          ? "No hay artículos activos disponibles para vender."
+                          : "Sin artículos agregados."}
+                      </div>
+                    ) : (
+                      <div
+                        className="sale-entry-products"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Productos agregados"
+                      >
+                        <table className="w-full table-fixed text-sm">
+                          <thead className="text-xs uppercase tracking-wider text-muted-foreground">
+                            <tr>
+                              <th className="text-left px-3 py-2">Producto</th>
+                              <th className="text-right px-3 py-2 w-24">Precio</th>
+                              <th className="text-right px-3 py-2 w-20">Cant.</th>
+                              <th className="text-right px-3 py-2 w-28">Total</th>
+                              <th className="px-3 py-2 w-10"></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {lines.map((l) => (
+                              <tr key={l.itemId} className="border-t border-border">
+                                <td className="px-3 py-2">
+                                  <div className="truncate font-medium" title={l.name}>
+                                    {l.name}
+                                  </div>
+                                  <div
+                                    className="truncate text-xs text-muted-foreground font-mono"
+                                    title={l.sku}
+                                  >
+                                    {l.sku}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono">
+                                  {fmtMoney(l.unitPrice, settings.currency)}
+                                </td>
+                                <td className="px-3 py-2 text-right">
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={
+                                      inventory.find((item) => item.id === l.itemId)?.quantity ?? 1
+                                    }
+                                    value={l.quantity}
+                                    onChange={(e) => setQty(l.itemId, +e.target.value)}
+                                    className="h-8 w-16 max-w-full ml-auto text-right"
+                                    aria-label={`Cantidad de ${l.name}`}
+                                  />
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono">
+                                  {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="size-7"
+                                    aria-label={`Quitar ${l.name}`}
+                                    onClick={() => removeLine(l.itemId)}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
-                  <p className="text-xs text-muted-foreground">
-                    El servidor calculará y confirmará el importe antes de registrar la venta.
-                  </p>
+                  </div>
+
+                  {saleValidationErrors.lines && (
+                    <p role="alert" className="px-3 pb-3 text-xs text-destructive">
+                      {saleValidationErrors.lines}
+                    </p>
+                  )}
+                  <div className="ml-auto w-full sm:w-64 space-y-1 text-sm">
+                    <Row label="Subtotal" value={fmtMoney(subtotal, settings.currency)} />
+                    <Row
+                      label={`ITBIS (${taxPolicyConfig.enabled ? taxPolicyConfig.rate : 0}%)`}
+                      value={fmtMoney(tax, settings.currency)}
+                    />
+                    <div className="h-px bg-border my-1" />
+                    <Row label="Estimado" value={fmtMoney(total, settings.currency)} bold />
+                    {taxPolicyConfig.enabled &&
+                      lines.some((line) => line.taxClassification === "pendiente") && (
+                        <p className="text-xs text-destructive" role="alert">
+                          Hay productos pendientes de clasificación. Clasifícalos antes de
+                          confirmar.
+                        </p>
+                      )}
+                    <p className="text-xs text-muted-foreground">
+                      El servidor calculará y confirmará el importe antes de registrar la venta.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <DialogFooter className="sale-entry-actions">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setOpen(false);
-                    reset();
-                  }}
-                  disabled={pending || needsReconciliation}
-                >
-                  Cancelar
-                </Button>
-                <p role="status" className="mr-auto text-sm text-muted-foreground">
-                  Venta, stock y crédito se confirman en una operación.
-                </p>
-                {needsReconciliation && (
-                  <p role="alert" className="text-sm text-destructive">
-                    No se recibió confirmación. No repitas la venta; consulta el resultado con la
-                    misma clave.
-                  </p>
-                )}
-                {needsReconciliation && (
-                  <Button variant="outline" onClick={reconcileSale} disabled={pending}>
-                    Consultar operación
+                <DialogFooter className="sale-entry-actions">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setOpen(false);
+                      reset();
+                    }}
+                    disabled={pending || needsReconciliation}
+                  >
+                    Cancelar
                   </Button>
-                )}
-                <Button
-                  onClick={save}
-                  disabled={
-                    pending ||
-                    needsReconciliation ||
-                    Boolean(pendingOperationType) ||
-                    taxPolicyState !== "approved" ||
-                    clientsLoading ||
-                    inventoryLoading ||
-                    Boolean(clientsError || inventoryError)
-                  }
-                  aria-busy={pending}
-                  className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
-                >
-                  {pending ? "Confirmando…" : "Confirmar venta"}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+                  <p role="status" className="mr-auto text-sm text-muted-foreground">
+                    Venta, stock y crédito se confirman en una operación.
+                  </p>
+                  {needsReconciliation && (
+                    <p role="alert" className="text-sm text-destructive">
+                      No se recibió confirmación. No repitas la venta; consulta el resultado con la
+                      misma clave.
+                    </p>
+                  )}
+                  {needsReconciliation && (
+                    <Button variant="outline" onClick={reconcileSale} disabled={pending}>
+                      Consultar operación
+                    </Button>
+                  )}
+                  <Button
+                    onClick={save}
+                    disabled={
+                      pending ||
+                      needsReconciliation ||
+                      Boolean(pendingOperationType) ||
+                      taxPolicyState !== "approved" ||
+                      clientsLoading ||
+                      inventoryLoading ||
+                      Boolean(clientsError || inventoryError)
+                    }
+                    aria-busy={pending}
+                    className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+                  >
+                    {pending ? "Confirmando…" : "Confirmar venta"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         }
       />
 

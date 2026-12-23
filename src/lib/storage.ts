@@ -19,6 +19,9 @@ import {
 } from "./persistence.js";
 
 type DomainTable = keyof Database["public"]["Tables"];
+type IdDomainTable = {
+  [K in DomainTable]: Database["public"]["Tables"][K]["Row"] extends { id: UUID } ? K : never;
+}[DomainTable];
 type DomainView = keyof Database["public"]["Views"];
 const serverTimestampTables = new Set<DomainTable>([
   "clients",
@@ -49,7 +52,7 @@ function withoutSaleLines<T extends { id: string }>(item: T) {
 
 /** Private rows are kept in memory only for the current mounted auth scope. */
 export function useSupabaseTable<T extends { id: string }>(
-  table: DomainTable,
+  table: IdDomainTable,
   orderBy = "created_at",
   orderAsc = false,
   selectColumns = "*",

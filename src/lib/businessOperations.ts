@@ -71,6 +71,15 @@ export async function postBusinessOperation(
 
   // A database rejection is definitive; do not hide it behind a stale result lookup.
   if (response.error.code && knownBusinessErrors.has(response.error.code)) {
+    if (
+      response.error.code === "55000" &&
+      response.error.message?.includes("cash_session_not_open")
+    ) {
+      throw new PersistenceError(
+        "validation",
+        "La caja no está abierta para esta jornada. Solicita a un usuario autorizado que la abra antes de registrar la operación.",
+      );
+    }
     if (response.error.code === "55000" && operation === "sale") {
       if (response.error.message?.includes("tax_classification_pending")) {
         throw new PersistenceError(

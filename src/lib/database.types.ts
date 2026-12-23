@@ -120,6 +120,7 @@ export type Database = {
           tax_policy_version: string | null;
           tax_calculation_enabled: boolean;
           tax_receipt_mode: "internal";
+          cash_session_id: UUID | null;
           payment_type: "contado" | "credito" | null;
           due_date: string | null;
           voided_at: string | null;
@@ -244,6 +245,7 @@ export type Database = {
           method: "efectivo" | "transferencia" | "tarjeta" | "otro" | "cheque";
           reference: string | null;
           note: string | null;
+          cash_session_id: UUID | null;
         },
         "amount",
         [
@@ -287,6 +289,79 @@ export type Database = {
         },
         "concept" | "category" | "amount" | "beneficiary" | "registered_by"
       >;
+      payment_reversals: Table<
+        {
+          id: UUID;
+          payment_id: UUID;
+          operation_id: UUID;
+          amount: Numeric;
+          occurred_at: string;
+          cash_session_id: UUID | null;
+        },
+        never,
+        [FK<"payment_reversals_payment_id_fkey", "payment_id", "credit_payments">]
+      >;
+      cash_sessions: Table<
+        {
+          id: UUID;
+          business_date: string;
+          opening_amount: Numeric;
+          status: "open" | "closed";
+          opened_by: UUID;
+          opened_at: string;
+          closed_by: UUID | null;
+          closed_at: string | null;
+          opened_operation_id: UUID;
+        },
+        never
+      >;
+      cash_movements: Table<
+        {
+          id: UUID;
+          session_id: UUID;
+          direction: "entrada" | "salida";
+          method: "efectivo" | "tarjeta" | "transferencia" | "otro" | "cheque";
+          amount: Numeric;
+          concept: string;
+          actor_id: UUID;
+          operation_id: UUID;
+          created_at: string;
+        },
+        never,
+        [FK<"cash_movements_session_id_fkey", "session_id", "cash_sessions">]
+      >;
+      cash_session_closures: Table<
+        {
+          session_id: UUID;
+          operation_id: UUID;
+          closed_by: UUID;
+          closed_at: string;
+          credit_sales_total: Numeric;
+          annulments_by_method: Json;
+          reason: string | null;
+        },
+        never,
+        [FK<"cash_session_closures_session_id_fkey", "session_id", "cash_sessions", "id", true>]
+      >;
+      cash_session_method_counts: Table<
+        {
+          session_id: UUID;
+          method: "efectivo" | "tarjeta" | "transferencia" | "otro" | "cheque";
+          expected_amount: Numeric;
+          verified_amount: Numeric;
+          difference: Numeric;
+        },
+        never,
+        [
+          FK<
+            "cash_session_method_counts_session_id_fkey",
+            "session_id",
+            "cash_session_closures",
+            "session_id"
+          >,
+        ],
+        "difference"
+      >;
       settings: Table<
         {
           id: UUID;
@@ -310,6 +385,7 @@ export type Database = {
           tax_policy_approved_at: string | null;
           tax_policy_approved_by: UUID | null;
           tax_receipt_mode: "internal";
+          cash_control_enabled: boolean;
         },
         never
       >;
@@ -425,6 +501,46 @@ export type Database = {
       };
       set_product_tax_classification: {
         Args: { p_request: Json };
+        Returns: Json;
+      };
+      get_cash_control_status: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      open_cash_session: {
+        Args: { p_request: Json };
+        Returns: Json;
+      };
+      post_cash_movement: {
+        Args: { p_request: Json };
+        Returns: Json;
+      };
+      close_cash_session: {
+        Args: { p_request: Json };
+        Returns: Json;
+      };
+      get_cash_session_detail: {
+        Args: { p_session_id: UUID };
+        Returns: Json;
+      };
+      get_cash_session_close_preview: {
+        Args: { p_session_id: UUID };
+        Returns: Json;
+      };
+      list_cash_session_responsibles: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      list_cash_sessions: {
+        Args: {
+          p_from?: string | null;
+          p_to?: string | null;
+          p_responsible?: UUID | null;
+          p_status?: "open" | "closed" | null;
+          p_result?: "sin_diferencias" | "con_diferencias" | null;
+          p_page?: number;
+          p_page_size?: number;
+        };
         Returns: Json;
       };
     };

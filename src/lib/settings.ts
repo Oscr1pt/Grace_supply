@@ -22,6 +22,7 @@ export const defaultSettings: Settings = {
   taxPolicyApprovedAt: null,
   taxPolicyApprovedBy: null,
   taxReceiptMode: "internal",
+  cashControlEnabled: false,
   currency: "DOP",
   labelWidthMm: 50,
   labelHeightMm: 30,

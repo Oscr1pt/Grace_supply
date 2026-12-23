@@ -54,6 +54,7 @@ export const PERMISSIONS = [
   { key: "sales", label: "Ventas" },
   { key: "purchases", label: "Compras" },
   { key: "expenses", label: "Gastos" },
+  { key: "cash", label: "Caja" },
   { key: "settings", label: "Ajustes" },
 ] as const;
 

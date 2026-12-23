@@ -1,0 +1,5 @@
+schema: spec-driven
+created: 2026-12-23
+goal: Permitir una apertura y un cuadre diario de caja con trazabilidad,
+  autorización de servidor y activación gradual mediante flag desactivado por
+  defecto.

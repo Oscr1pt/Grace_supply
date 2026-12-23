@@ -41,6 +41,7 @@ function SettingsPage() {
     "saved",
   );
   const [savingLabels, setSavingLabels] = useState(false);
+  const [savingCashControl, setSavingCashControl] = useState(false);
   const [resetting, setResetting] = useState(false);
   const dirty = useRef(false);
 
@@ -129,6 +130,19 @@ function SettingsPage() {
       throw error;
     } finally {
       setSavingLabels(false);
+    }
+  };
+
+  const saveCashControl = async (enabled: boolean) => {
+    if (savingCashControl || readStatus !== "ready") return;
+    setSavingCashControl(true);
+    try {
+      await setSettings({ cashControlEnabled: enabled });
+      toast.success(enabled ? "Control de caja activado" : "Control de caja desactivado");
+    } catch (error) {
+      toast.error(userPersistenceMessage(error));
+    } finally {
+      setSavingCashControl(false);
     }
   };
 
@@ -229,6 +243,26 @@ function SettingsPage() {
           />
           Aplicar ITBIS
         </label>
+
+        <div className="space-y-1 border-t border-border pt-4">
+          <label
+            className="flex items-start gap-2 text-sm font-medium"
+            htmlFor="settings-cash-control"
+          >
+            <input
+              id="settings-cash-control"
+              type="checkbox"
+              checked={settings.cashControlEnabled === true}
+              disabled={readStatus !== "ready" || savingCashControl || businessState === "saving"}
+              onChange={(event) => void saveCashControl(event.target.checked)}
+            />
+            Control de caja diaria
+          </label>
+          <p className="pl-6 text-xs text-muted-foreground">
+            Desactivado por defecto. Al activarlo, las nuevas ventas y los abonos requieren una caja
+            abierta.
+          </p>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 pt-2">
           <Button
