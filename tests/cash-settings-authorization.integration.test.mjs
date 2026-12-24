@@ -30,8 +30,18 @@ test(
   "local Auth/PostgREST permits active-admin cash flag update and denies employee/anon",
   { skip: !enabled },
   async () => {
-    assert.match(url ?? "", /^http:\/\/(127\.0\.0\.1|localhost):56121$/);
-    assert.equal(container, "supabase_db_graceposallocbec162c");
+    const approvedPorts = new Map([
+      ["supabase_db_graceposallocbec162c", "56121"],
+      ["supabase_db_chg35gracerelease714089e", "57431"],
+    ]);
+    assert.ok(
+      approvedPorts.has(container),
+      "an approved disposable Grace Supply stack is required",
+    );
+    const endpoint = new URL(url);
+    assert.equal(endpoint.protocol, "http:");
+    assert.ok(["localhost", "127.0.0.1"].includes(endpoint.hostname));
+    assert.equal(endpoint.port, approvedPorts.get(container));
     assert.ok(anonKey && serviceKey);
 
     const service = createClient(url, serviceKey, {

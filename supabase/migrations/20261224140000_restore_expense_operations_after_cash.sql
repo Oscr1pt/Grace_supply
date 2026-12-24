@@ -36,7 +36,8 @@ BEGIN
     IF v_id IS NULL THEN RAISE EXCEPTION 'financial_audit_entity_required' USING ERRCODE='23514'; END IF;
     v_details := jsonb_strip_nulls(jsonb_build_object(
       'amount', coalesce(NEW.result->>'total', NEW.result->>'amount'), 'payment_id', NEW.result->>'payment_id',
-      'delta', NEW.result->>'delta', 'reason', NEW.result->>'reason',
+      'delta', NEW.result->>'delta', 'previous_quantity', NEW.result->>'previous_quantity',
+      'quantity', NEW.result->>'quantity', 'reason', NEW.result->>'reason',
       'compensation_id', NEW.result->>'compensation_id'));
     IF v_details::text ~* '(password|token|secret|email|username)' THEN
       RAISE EXCEPTION 'sensitive_audit_data_rejected' USING ERRCODE='23514';
