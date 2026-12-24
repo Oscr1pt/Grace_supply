@@ -21,16 +21,20 @@ El control de caja MUST permanecer desactivado en instalaciones existentes y nue
 - **WHEN** un empleado sin permiso o un usuario anónimo intenta habilitar el control
 - **THEN** la configuración permanece intacta y el servidor deniega la operación.
 
-### Requirement: Apertura única diaria de la caja compartida
-Una jornada usa `America/Santo_Domingo` y MUST permitir como máximo una apertura y un cierre. La apertura MUST guardar el fondo inicial, actor Auth activo y hora del servidor; solo un administrador activo o un empleado activo con permiso de caja puede abrirla.
+### Requirement: Turnos sucesivos de la caja compartida
+La caja física compartida MUST permitir como máximo un turno abierto simultáneamente. Cada turno usa la fecha comercial de `America/Santo_Domingo` y MUST conservar su propio fondo inicial, actor Auth activo y hora de apertura. Solo un administrador activo o un empleado activo con permiso de caja puede abrirlo.
 
 #### Scenario: Abrir la jornada
-- **WHEN** un usuario autorizado abre una fecha local sin sesión previa con un fondo inicial válido
+- **WHEN** un usuario autorizado abre la caja con fondo inicial válido y no hay un turno abierto
 - **THEN** queda una sesión compartida abierta con el actor, hora y fondo confirmados por el servidor.
 
-#### Scenario: Intentar una segunda apertura
-- **WHEN** ya existe una sesión para la fecha local, abierta o cerrada
-- **THEN** el servidor rechaza la segunda apertura y conserva la sesión original.
+#### Scenario: Intentar una apertura adicional simultánea
+- **WHEN** ya existe un turno abierto o se solicitan dos aperturas concurrentes con claves distintas
+- **THEN** el servidor conserva un máximo de un turno abierto. Repetir la misma clave devuelve el turno original.
+
+#### Scenario: Abrir otro turno en la misma fecha
+- **WHEN** un usuario autorizado abre la caja después del cierre, el mismo día
+- **THEN** obtiene un turno nuevo y separado. Sus ventas, movimientos y cierre se vinculan a su propio identificador y el cierre anterior queda intacto.
 
 #### Scenario: Fecha cambia cerca de medianoche UTC
 - **WHEN** la hora UTC cae en una fecha distinta de `America/Santo_Domingo`
@@ -105,7 +109,7 @@ Con el control habilitado, PostgreSQL MUST aceptar una venta nueva o un pago de 
 - **THEN** el pago queda vinculado a la sesión en la misma transacción que actualiza el crédito.
 
 ### Requirement: Historial de jornadas paginado
-Los usuarios autorizados MUST poder consultar jornadas por período, responsable, estado y resultado, con paginación estable y detalle que conserve el cierre original.
+Los usuarios autorizados MUST poder consultar los turnos por período, responsable, estado y resultado. Cada turno ocupa una fila con hora local de apertura. La paginación ordena por fecha, hora de apertura e identificador, y el detalle conserva el cierre original.
 
 #### Scenario: Filtrar historial
 - **WHEN** se aplican uno o más filtros a las jornadas

@@ -21,3 +21,9 @@ La ejecución conjunta de Playwright para impresión se detuvo en la prueba de e
 ## Alcance de evidencia
 
 La prueba de interfaz nueva usa datos sintéticos interceptados y no afirma autenticación real ni persistencia. Se conservan sin cambios los servicios de caja, el guardado `post_sale`, RLS, permisos y la incidencia manual previa sobre autorización al activar caja. El QA manual integrado de caja sigue pendiente para `pos-cash-integrated-qa`.
+# Refinamiento aprobado del panel de venta
+
+- Referencia: `Grace_Supply_POS_Refinado.html`. Se trasladaron el orden cliente → escáner → carrito → cobro y la fila horizontal de importes. El catálogo es el punto de selección manual. Se reutilizaron los controles y tokens del POS.
+- Playwright comprobó 1280×720, 1366×768, 1440×900 y 1920×1080. Con cuatro artículos se ven tres filas completas y el carrito tiene desplazamiento propio. El pago simple cabe dentro del panel. Cancelar, Confirmar venta y los tres importes permanecen dentro del viewport.
+- A 1280×720, con efectivo, tarjeta, transferencia y crédito, el cuerpo se desplaza hasta el vencimiento y las acciones y los importes siguen visibles. La prueba también conserva el carrito al alternar las pestañas y agrega un SKU desde el escáner.
+- Las mediciones usan datos interceptados y dejan capturas `test-results/integrated-pos-refined-*.png`. Los pagos se cubren además con nueve pruebas unitarias focalizadas. El recorrido final con las cuentas de QA queda disponible en el entorno local.

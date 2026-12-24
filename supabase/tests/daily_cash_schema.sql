@@ -17,12 +17,11 @@ BEGIN
     RAISE EXCEPTION 'cash_permission_not_allowed_by_profile_contract';
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.cash_sessions_business_date_key'::regclass
-      AND indisunique) OR NOT EXISTS (
+  IF to_regclass('public.cash_sessions_business_date_key') IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'cash_sessions_single_open_idx'
-      AND indexdef ILIKE '%WHERE (status = ''open''::text)%'
+      AND indexdef ILIKE '%UNIQUE%WHERE (status = ''open''::text)%'
   ) THEN
-    RAISE EXCEPTION 'cash_session_daily_uniqueness_missing';
+    RAISE EXCEPTION 'cash_shift_constraints_invalid';
   END IF;
 
   IF NOT (

@@ -1,18 +1,7 @@
-# QA manual pendiente
+# QA manual aprobado
 
-Fecha de observación: 2026-12-23
-Entorno: Supabase local aislado de Grace Supply, con administrador sintético.
-
-## Incidencia de autorización
-
-Al activar **Control de caja diaria** desde Ajustes, la interfaz mostró «La operación no ha sido autorizada».
-
-- Estado: **PENDIENTE**.
-- No se desactivaron ni relajaron RLS, grants, validaciones de perfil activo ni permisos.
-- No se usó una clave privilegiada desde el navegador para evitar la denegación.
-- El QA manual de apertura, movimientos, cuadre y cierre permanece pendiente hasta investigar y corregir el rechazo en el flujo autorizado.
-- Las tareas OpenSpec completadas (15/15) describen implementación y validaciones automatizadas; no implican que este QA manual haya pasado.
-
-## Siguiente verificación manual
-
-Conservar el control desactivado inicialmente. Reproducir el cambio desde Ajustes con un administrador autenticado y revisar la autorización de servidor y el perfil asociado. Solo después de una corrección de autorización aprobada, repetir el flujo de cierres con y sin diferencias en entornos locales aislados.
+- Entorno: Grace Supply QA local con cuentas sintéticas.
+- El propietario aprobó el QA manual del POS y los cuadres antes de preparar la publicación.
+- La denegación inicial al activar caja se corrigió con el grant de columna de `20261223130000`. El backend verificó que solo un administrador activo puede actualizarla.
+- Se verificaron el flujo de ventas, el cobro combinado, la apertura, los movimientos, el cierre y el historial. Los turnos sucesivos y la separación financiera se comprobaron además en PostgreSQL.
+- El siguiente paso de publicación es el preflight protegido. No se ejecutaron operaciones remotas durante este cierre.

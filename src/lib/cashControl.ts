@@ -22,7 +22,7 @@ const rpc = supabase as unknown as CashRpc;
 const CASH_METHODS: CashMethod[] = ["efectivo", "tarjeta", "transferencia", "otro", "cheque"];
 
 export class CashControlError extends Error {
-  readonly kind: "denied" | "disabled" | "validation" | "unavailable";
+  readonly kind: "denied" | "disabled" | "validation" | "already-open" | "unavailable";
   constructor(kind: CashControlError["kind"]) {
     super(
       kind === "denied"
@@ -31,7 +31,9 @@ export class CashControlError extends Error {
           ? "El control de caja está desactivado o no hay una jornada abierta."
           : kind === "validation"
             ? "Revisa los datos de caja e inténtalo de nuevo."
-            : "No se pudo completar la operación de caja. Intenta de nuevo.",
+            : kind === "already-open"
+              ? "Ya hay un turno de caja abierto."
+              : "No se pudo completar la operación de caja. Intenta de nuevo.",
     );
     this.name = "CashControlError";
     this.kind = kind;
@@ -96,6 +98,8 @@ function throwRpc(error: RpcError): never {
   if (error.code === "42501") throw new CashControlError("denied");
   if (error.code === "22023") throw new CashControlError("validation");
   if (error.code === "55000") throw new CashControlError("disabled");
+  if (error.code === "23505" && error.message === "cash_session_already_opened")
+    throw new CashControlError("already-open");
   throw new CashControlError("unavailable");
 }
 async function invoke(name: string, args?: Record<string, unknown>): Promise<unknown> {

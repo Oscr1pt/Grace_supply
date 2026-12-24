@@ -334,9 +334,15 @@ test.describe.serial("daily shared cash control", () => {
     await page.getByRole("button", { name: "Registrar entrada" }).click();
     await expect(page.getByRole("button", { name: "Cuadrar caja" })).toBeVisible();
 
+    const tabs = page.getByRole("navigation", { name: "Vistas de ventas" });
+    const historyTab = page.locator(".pos-cash-workspace");
+    await tabs.getByRole("button", { name: "Cuadres" }).click();
+    await expect(historyTab.getByRole("row", { name: /Abierta.*Pendiente/ })).toBeVisible();
+
     await page.getByRole("button", { name: "Cuadrar caja" }).click();
     await expect(page.getByText("Calculando importes esperados…")).toBeHidden();
-    await page.getByLabel("Importe verificado efectivo").fill("102.00");
+    const cashInput = page.getByLabel("Importe verificado efectivo");
+    await cashInput.fill("102.00");
     await page.getByLabel("Importe verificado tarjeta").fill("20.00");
     await page.getByLabel("Importe verificado transferencia").fill("0.00");
     await page.getByLabel("Importe verificado otro").fill("0.00");
@@ -344,6 +350,12 @@ test.describe.serial("daily shared cash control", () => {
     await page
       .getByLabel("Motivo obligatorio de la diferencia")
       .fill("Verificacion de concurrencia sintetica");
+    await expect(page.getByRole("button", { name: "Confirmar cierre" })).toBeEnabled();
+    await cashInput.press("ControlOrMeta+a");
+    await cashInput.press("Backspace");
+    await expect(cashInput).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Confirmar cierre" })).toBeDisabled();
+    await cashInput.fill("102.00");
     const concurrentMovementKey = crypto.randomUUID();
     const concurrency = startLockedCashMovement(
       [
@@ -364,11 +376,11 @@ test.describe.serial("daily shared cash control", () => {
     expect(Date.now() - closeStartedAt).toBeGreaterThanOrEqual(1500);
     await expect(page.getByText(/Jornada cerrada/)).toBeVisible();
 
+    await expect(historyTab.getByRole("row", { name: /Cerrada.*Con diferencias/ })).toBeVisible();
     await page
-      .getByRole("navigation", { name: "Vistas de ventas" })
-      .getByRole("button", { name: "Cuadres" })
+      .locator(".pos-page-header")
+      .getByRole("button", { name: "Cuadres", exact: true })
       .click();
-    await page.getByRole("button", { name: "Cuadres" }).first().click();
     await expect(page.getByText("Historial de cuadres")).toBeVisible();
     await expect(page.getByText("Con diferencias")).toBeVisible();
     const historyDialog = page.getByRole("dialog");

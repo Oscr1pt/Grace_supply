@@ -18,7 +18,7 @@ DO $checks$
 DECLARE
   v_admin uuid:=current_setting('qa.cash.void.admin')::uuid;
   v_item uuid:=current_setting('qa.cash.void.item')::uuid;
-  v_sale jsonb; v_session jsonb; v_close jsonb;
+  v_sale jsonb; v_session jsonb; v_close jsonb; v_next uuid;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub',v_admin::text,true);
   PERFORM public.adjust_inventory(jsonb_build_object('idempotency_key','dca50000-0000-4000-8000-000000000401',
@@ -43,6 +43,11 @@ BEGIN
     OR (SELECT (item->>'expected_amount')::numeric FROM jsonb_array_elements(v_close->'counts') item
       WHERE item->>'method'='efectivo')<>50.00 THEN
     RAISE EXCEPTION 'annulment_not_preserved_as_close_evidence';
+  END IF;
+  v_next := (public.open_cash_session(jsonb_build_object(
+    'idempotency_key','dca50000-0000-4000-8000-000000000406','opening_amount','0.00'))->>'session_id')::uuid;
+  IF public.get_cash_session_close_preview(v_next)->'annulments_by_method' IS DISTINCT FROM '{}'::jsonb THEN
+    RAISE EXCEPTION 'first_shift_annulment_leaked_into_second_shift';
   END IF;
 END
 $checks$;

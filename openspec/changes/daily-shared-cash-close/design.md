@@ -6,7 +6,7 @@ La base ya tiene permisos por perfil, `settings` singleton, posting atómico e i
 
 ## Goals / Non-Goals
 
-**Goals:** mantener una sola jornada de caja compartida por fecha dominicana, autorizar cada operación en PostgreSQL, enlazar cobros a la jornada abierta y conservar un snapshot de cierre por método con motivo de diferencias.
+**Goals:** mantener una sola caja física, permitir varios turnos sucesivos por fecha dominicana, autorizar cada operación en PostgreSQL, enlazar cobros al turno abierto y conservar un snapshot de cierre por método con motivo de diferencias.
 
 **Non-Goals:** rediseñar el POS integrado, crear una segunda caja, inferir devoluciones, convertir compras en gastos o movimientos automáticos, reescribir documentos históricos, modificar reportes generales o introducir integraciones externas de tarjeta/transferencia.
 
@@ -20,7 +20,7 @@ La base ya tiene permisos por perfil, `settings` singleton, posting atómico e i
 
 4. **RPC autorizadas y atómicas.** Lectura y mutaciones usan RPC con `SECURITY DEFINER`, `search_path` fijo, referencias calificadas, `REVOKE` de `PUBLIC`/`anon` y `GRANT` explícito. Cada operación exige perfil activo y permiso `cash` o admin, reserva/idempotencia mediante `business_operations` y completa auditoría en la transacción. Las tablas no aceptan escrituras directas del cliente.
 
-5. **Concurrencia y calendario.** El día de caja se deriva solo del reloj de PostgreSQL en `America/Santo_Domingo`. Venta, abono y cierre bloquean la fila de la misma sesión antes de contabilizar; el cierre espera posting en curso y, una vez comprometido, futuros postings fallan. La unicidad por fecha impide reabrir o cerrar dos veces.
+5. **Concurrencia y calendario.** El día de caja se deriva del reloj de PostgreSQL en `America/Santo_Domingo`. Venta, abono y cierre bloquean la fila de la misma sesión antes de contabilizar. Tras el cierre se necesita un nuevo turno para seguir operando. El índice único parcial admite un solo turno abierto globalmente y la relación única con el cierre conserva el original. Las anulaciones informativas se incluyen solo en el intervalo del turno en el que ocurrieron.
 
 6. **Integración UI gradual.** Mantener el diseño actual de Ventas hasta la Change de POS integrado. Añadir Abrir caja/Cuadrar caja al encabezado existente y abrir paneles o diálogos de apertura, movimientos, cierre e historial desde esa ruta. No crear entrada lateral; esconder las acciones si el flag está apagado y mostrar errores/estados distintos de saldos cero.
 
@@ -44,4 +44,4 @@ La base ya tiene permisos por perfil, `settings` singleton, posting atómico e i
 
 ## Open Questions
 
-Ninguna que cambie el alcance aprobado. El historial y sus filtros usan los criterios aceptados: período, responsable, estado y resultado; la paginación será estable por fecha/ID.
+El historial conserva los filtros de período, responsable, estado y resultado. Su orden es fecha comercial, hora de apertura e identificador.

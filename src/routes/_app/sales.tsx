@@ -36,16 +36,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Plus,
-  Ban,
-  Receipt as ReceiptIcon,
-  Printer,
-  X,
-  Package,
-  History,
-  Wallet,
-} from "lucide-react";
+import { Ban, Receipt as ReceiptIcon, Printer, X, Package, History, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { PersistenceError, userPersistenceMessage } from "@/lib/persistence.js";
 import {
@@ -129,9 +120,10 @@ function SalesPage() {
   const annulKeys = useRef(new Map<string, string>());
 
   const [posTab, setPosTab] = useState<"productos" | "historial" | "cuadres">("productos");
+  const [cashHistoryHost, setCashHistoryHost] = useState<HTMLDivElement | null>(null);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogPage, setCatalogPage] = useState(1);
-  const [customerMode, setCustomerMode] = useState<"registered" | "occasional">("registered");
+  const [customerMode, setCustomerMode] = useState<"registered" | "occasional">("occasional");
   const [clientId, setClientId] = useState("");
   const [walkInName, setWalkInName] = useState("");
   const [lines, renderLines] = useState<SaleLine[]>([]);
@@ -141,14 +133,13 @@ function SalesPage() {
     draftLines.current = next;
     renderLines(next);
   }, []);
-  const [pickItem, setPickItem] = useState("");
   const [selectedPaymentMethods, setSelectedPaymentMethods] = useState<SalePaymentMethod[]>([
     "efectivo",
   ]);
   const [paymentAmounts, setPaymentAmounts] = useState<Partial<Record<SalePaymentMethod, string>>>(
     {},
   );
-  const [cashReceived, setCashReceived] = useState("");
+  const [cashReceived, setCashReceived] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string>("");
   const [viewing, setViewing] = useState<Sale | null>(null);
   const [receiptLoading, setReceiptLoading] = useState(false);
@@ -253,7 +244,7 @@ function SalesPage() {
           paymentType?: "contado" | "credito";
           selectedPaymentMethods?: SalePaymentMethod[];
           paymentAmounts?: Partial<Record<SalePaymentMethod, string>>;
-          cashReceived?: string;
+          cashReceived?: string | null;
           dueDate?: string;
         };
         if (context.customerMode) setCustomerMode(context.customerMode);
@@ -265,7 +256,7 @@ function SalesPage() {
         else if (context.paymentType)
           setSelectedPaymentMethods([context.paymentType === "credito" ? "credito" : "efectivo"]);
         if (context.paymentAmounts) setPaymentAmounts(context.paymentAmounts);
-        if (context.cashReceived) setCashReceived(context.cashReceived);
+        if (typeof context.cashReceived === "string") setCashReceived(context.cashReceived);
         if (context.dueDate) setDueDate(context.dueDate);
       }
     } catch (error) {
@@ -331,14 +322,9 @@ function SalesPage() {
       paymentAmounts[method] ?? (selectedPaymentMethods.length === 1 ? total.toFixed(2) : ""),
     ]),
   ) as Partial<Record<SalePaymentMethod, string>>;
-  const paymentDraft = calculateSalePaymentDraft(
-    total,
-    effectivePaymentAmounts,
-    cashReceived ||
-      (selectedPaymentMethods.length === 1 && selectedPaymentMethods[0] === "efectivo"
-        ? total.toFixed(2)
-        : ""),
-  );
+  // Only an untouched field follows the allocation. An intentional blank is a draft too.
+  const cashReceivedDraft = cashReceived ?? effectivePaymentAmounts.efectivo ?? "";
+  const paymentDraft = calculateSalePaymentDraft(total, effectivePaymentAmounts, cashReceivedDraft);
   const catalogProducts = useMemo(() => {
     const query = catalogSearch
       .trim()
@@ -434,14 +420,13 @@ function SalesPage() {
   };
 
   const reset = () => {
-    setCustomerMode("registered");
+    setCustomerMode("occasional");
     setClientId("");
     setWalkInName("");
     setLines([]);
-    setPickItem("");
     setSelectedPaymentMethods(["efectivo"]);
     setPaymentAmounts({});
-    setCashReceived("");
+    setCashReceived(null);
     setDueDate("");
     setSaleValidationErrors({});
   };
@@ -487,7 +472,6 @@ function SalesPage() {
         ? "Completa el saldo pendiente entre los métodos de pago."
         : "El efectivo entregado debe cubrir el importe asignado a efectivo.";
       setSaleValidationErrors({ ...errors, paymentType: paymentError });
-      toast.error(paymentError);
       return;
     }
     if (taxPolicyConfig.enabled && lines.some((line) => line.taxClassification === "pendiente")) {
@@ -897,11 +881,13 @@ function SalesPage() {
           <AlertDescription>{pendingOperationError}</AlertDescription>
         </Alert>
       )}
-      <PageHeader
-        title="Ventas"
-        description="Emite recibos, controla ingresos y registra ventas a contado o crédito."
-        actions={<CashControlActions />}
-      />
+      <div className="pos-page-header">
+        <PageHeader
+          title="Ventas"
+          description="Emite recibos, controla ingresos y registra ventas a contado o crédito."
+          actions={<CashControlActions historyHost={cashHistoryHost} />}
+        />
+      </div>
       <div className="integrated-pos-grid">
         <section className="integrated-pos-left" aria-label="Ventas y catálogo">
           <nav className="integrated-pos-tabs" aria-label="Vistas de ventas">
@@ -1028,17 +1014,7 @@ function SalesPage() {
               )}
             </div>
           )}
-          {posTab === "cuadres" && (
-            <div className="pos-cash-workspace">
-              <h2 className="text-lg font-semibold">Cuadres de caja</h2>
-              <p className="text-sm text-muted-foreground">
-                La caja compartida conserva sus permisos y controles diarios. Usa las acciones de la
-                cabecera para abrir la jornada, registrar movimientos, cuadrar y consultar el
-                historial. El botón Cuadres abre el historial y permite revisar el detalle de las
-                jornadas.
-              </p>
-            </div>
-          )}
+          {posTab === "cuadres" && <div ref={setCashHistoryHost} className="pos-cash-workspace" />}
           {posTab === "historial" && (
             <div className="pos-history-workspace">
               <HistoryFilterBar
@@ -1195,17 +1171,8 @@ function SalesPage() {
           )}
         </section>
         <section className="integrated-pos-sale" aria-label="Venta actual">
-          <div className="integrated-pos-sale-heading">
-            <div>
-              <h2 className="text-lg font-semibold">Venta actual</h2>
-              <p className="text-xs text-muted-foreground">
-                {lines.length} producto{lines.length === 1 ? "" : "s"}
-              </p>
-            </div>
-          </div>
           <div className="sale-entry-dialog">
-            {" "}
-            <div className="sale-entry-body space-y-3">
+            <div className="sale-entry-body">
               {Object.keys(saleValidationErrors).length > 0 && (
                 <Alert variant="destructive">
                   <AlertTitle>Revisa los datos de la venta</AlertTitle>
@@ -1242,58 +1209,110 @@ function SalesPage() {
                   Cargando artículos activos y existencias…
                 </p>
               )}
-              <div className="rounded-md border border-border">
-                <SaleBarcodeInput
-                  disabled={pending || needsReconciliation || !canCreateSales}
-                  onScan={scanProduct}
-                />
-                <div className="sale-entry-manual p-3 flex gap-2 border-b border-border bg-muted/30">
-                  <SearchableEntitySelect
-                    options={inventory}
-                    value={pickItem}
-                    onValueChange={setPickItem}
-                    getOptionValue={(item) => item.id}
-                    getSearchFields={(item) => [item.name, item.sku, item.id]}
-                    isOptionDisabled={(item) => Number(item.quantity) < 1}
-                    renderOption={(item) => (
-                      <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">{item.name}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {item.sku} · ID {item.id.slice(0, 8)}
+              <div className="sale-entry-fields grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
+                  <Select
+                    value={customerMode}
+                    onValueChange={(value) =>
+                      changeCustomerMode(value as "registered" | "occasional")
+                    }
+                  >
+                    <SelectTrigger id="sale-customer-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="registered">Cliente registrado</SelectItem>
+                      <SelectItem value="occasional">Cliente ocasional</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {customerMode === "registered" ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sale-client">Cliente activo</Label>
+                    <SearchableEntitySelect
+                      id="sale-client"
+                      options={clients.filter((client) => client.status === "activo")}
+                      value={clientId}
+                      onValueChange={(nextClientId) => {
+                        setClientId(nextClientId);
+                        setSaleValidationErrors({});
+                      }}
+                      getOptionValue={(client) => client.id}
+                      getSearchFields={(client) => [client.name, client.id]}
+                      renderOption={(client) => (
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate">{client.name}</span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            ID {client.id.slice(0, 8)}
                           </span>
                         </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {Number(item.quantity) > 0
-                            ? `${item.quantity} disponibles`
-                            : "Sin existencia"}
-                          {" · "}
-                          {fmtMoney(item.price, settings.currency)}
-                        </span>
-                      </span>
+                      )}
+                      renderValue={(client) => client.name}
+                      placeholder={
+                        clients.some((client) => client.status === "activo")
+                          ? "Elige un cliente"
+                          : "No hay clientes disponibles"
+                      }
+                      searchPlaceholder="Buscar por nombre o ID…"
+                      emptyMessage="No se encontraron clientes activos."
+                      aria-invalid={Boolean(saleValidationErrors.clientId)}
+                      aria-describedby={
+                        saleValidationErrors.clientId ? "sale-client-error" : undefined
+                      }
+                    />
+                    {saleValidationErrors.clientId && (
+                      <p id="sale-client-error" role="alert" className="text-xs text-destructive">
+                        {saleValidationErrors.clientId}
+                      </p>
                     )}
-                    renderValue={(item) => `${item.sku} — ${item.name}`}
-                    placeholder="Selecciona producto para agregar"
-                    searchPlaceholder="Buscar por nombre, SKU o código…"
-                    emptyMessage="No se encontraron productos."
-                    className="min-w-0 flex-1"
-                  />
-                  <Button
-                    onClick={() => {
-                      const item = inventory.find((product) => product.id === pickItem);
-                      if (!item) return;
-                      const error = addLine(item);
-                      if (error) toast.error(error);
-                      else setPickItem("");
-                    }}
-                    disabled={!pickItem}
-                    className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
-                  >
-                    <Plus /> Agregar
-                  </Button>
-                </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sale-walk-in-name">Nombre (opcional)</Label>
+                    <Input
+                      id="sale-walk-in-name"
+                      value={walkInName}
+                      maxLength={160}
+                      autoComplete="name"
+                      placeholder="Consumidor final"
+                      aria-invalid={Boolean(saleValidationErrors.walkInName)}
+                      aria-describedby={
+                        saleValidationErrors.walkInName
+                          ? "sale-walk-in-name-error"
+                          : "sale-walk-in-name-help"
+                      }
+                      onChange={(event) => {
+                        setWalkInName(event.target.value);
+                        setSaleValidationErrors({});
+                      }}
+                    />
+                    <p id="sale-walk-in-name-help" className="sr-only">
+                      Si lo dejas vacío, el recibo mostrará Consumidor final. Este nombre no crea
+                      una ficha en Clientes.
+                    </p>
+                    {saleValidationErrors.walkInName && (
+                      <p
+                        id="sale-walk-in-name-error"
+                        role="alert"
+                        className="text-xs text-destructive"
+                      >
+                        {saleValidationErrors.walkInName}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <SaleBarcodeInput
+                disabled={pending || needsReconciliation || !canCreateSales}
+                onScan={scanProduct}
+              />
+
+              <div className="rounded-md border border-border">
                 {lines.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-muted-foreground">
+                  <div className="px-3 py-4 text-center text-xs text-muted-foreground">
                     {inventory.length === 0
                       ? "No hay artículos activos disponibles para vender."
                       : "Sin artículos agregados."}
@@ -1365,196 +1384,112 @@ function SalesPage() {
                 )}
               </div>
 
-              <div className="sale-entry-fields grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="sale-customer-mode">Tipo de cliente</Label>
-                  <Select
-                    value={customerMode}
-                    onValueChange={(value) =>
-                      changeCustomerMode(value as "registered" | "occasional")
-                    }
-                  >
-                    <SelectTrigger id="sale-customer-mode">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="registered">Cliente registrado</SelectItem>
-                      <SelectItem value="occasional">Cliente ocasional</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {customerMode === "registered" ? (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sale-client">Cliente activo</Label>
-                    <SearchableEntitySelect
-                      id="sale-client"
-                      options={clients.filter((client) => client.status === "activo")}
-                      value={clientId}
-                      onValueChange={(nextClientId) => {
-                        setClientId(nextClientId);
-                        setSaleValidationErrors({});
-                      }}
-                      getOptionValue={(client) => client.id}
-                      getSearchFields={(client) => [client.name, client.id]}
-                      renderOption={(client) => (
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate">{client.name}</span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            ID {client.id.slice(0, 8)}
-                          </span>
-                        </span>
-                      )}
-                      renderValue={(client) => client.name}
-                      placeholder={
-                        clients.some((client) => client.status === "activo")
-                          ? "Elige un cliente"
-                          : "No hay clientes disponibles"
-                      }
-                      searchPlaceholder="Buscar por nombre o ID…"
-                      emptyMessage="No se encontraron clientes activos."
-                      aria-invalid={Boolean(saleValidationErrors.clientId)}
-                      aria-describedby={
-                        saleValidationErrors.clientId ? "sale-client-error" : undefined
-                      }
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      El UUID identifica al cliente aunque haya nombres iguales.
-                    </p>
-                    {saleValidationErrors.clientId && (
-                      <p id="sale-client-error" role="alert" className="text-xs text-destructive">
-                        {saleValidationErrors.clientId}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sale-walk-in-name">
-                      Nombre del cliente ocasional (opcional)
-                    </Label>
-                    <Input
-                      id="sale-walk-in-name"
-                      value={walkInName}
-                      maxLength={160}
-                      autoComplete="name"
-                      placeholder="Consumidor final"
-                      aria-invalid={Boolean(saleValidationErrors.walkInName)}
-                      aria-describedby={
-                        saleValidationErrors.walkInName
-                          ? "sale-walk-in-name-error"
-                          : "sale-walk-in-name-help"
-                      }
-                      onChange={(event) => {
-                        setWalkInName(event.target.value);
-                        setSaleValidationErrors({});
-                      }}
-                    />
-                    <p id="sale-walk-in-name-help" className="text-xs text-muted-foreground">
-                      Si lo dejas vacío, el recibo mostrará Consumidor final. Este nombre no crea
-                      una ficha en Clientes.
-                    </p>
-                    {saleValidationErrors.walkInName && (
-                      <p
-                        id="sale-walk-in-name-error"
-                        role="alert"
-                        className="text-xs text-destructive"
+              <div className="sale-entry-payment space-y-1">
+                <Label htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}>
+                  Método de pago
+                </Label>
+                <div
+                  className="sale-payment-methods"
+                  role="group"
+                  aria-label="Métodos de pago"
+                  aria-describedby="sale-payment-policy"
+                >
+                  {(
+                    [
+                      ["efectivo", "Efectivo"],
+                      ["tarjeta", "Tarjeta"],
+                      ["transferencia", "Transferencia"],
+                      ["credito", "Crédito"],
+                    ] as const
+                  ).map(([method, label]) => {
+                    const selected = selectedPaymentMethods.includes(method);
+                    return (
+                      <Button
+                        key={method}
+                        id={method === "efectivo" ? "sale-payment-type" : undefined}
+                        type="button"
+                        size="sm"
+                        variant={selected ? "default" : "outline"}
+                        aria-pressed={selected}
+                        disabled={method === "credito" && customerMode !== "registered"}
+                        onClick={() => togglePaymentMethod(method)}
                       >
-                        {saleValidationErrors.walkInName}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div className="sale-entry-payment space-y-1.5 sm:col-span-2">
-                  <Label htmlFor={customerMode === "registered" ? "sale-payment-type" : undefined}>
-                    Método de pago
-                  </Label>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Métodos de pago">
-                    {(
-                      [
-                        ["efectivo", "Efectivo"],
-                        ["tarjeta", "Tarjeta"],
-                        ["transferencia", "Transferencia"],
-                        ["credito", "Crédito"],
-                      ] as const
-                    ).map(([method, label]) => {
-                      const selected = selectedPaymentMethods.includes(method);
-                      return (
-                        <Button
-                          key={method}
-                          id={method === "efectivo" ? "sale-payment-type" : undefined}
-                          type="button"
-                          size="sm"
-                          variant={selected ? "default" : "outline"}
-                          aria-pressed={selected}
-                          disabled={method === "credito" && customerMode !== "registered"}
-                          onClick={() => togglePaymentMethod(method)}
-                        >
-                          {label}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {selectedPaymentMethods.map((method) => (
-                      <div key={method} className="space-y-1">
-                        <Label htmlFor={`sale-payment-${method}`} className="text-xs">
-                          {salePaymentMethodLabel(method)} asignado
-                        </Label>
-                        <Input
-                          id={`sale-payment-${method}`}
-                          inputMode="decimal"
-                          value={effectivePaymentAmounts[method] ?? ""}
-                          onChange={(event) => {
-                            setPaymentAmounts((current) => ({
-                              ...current,
-                              [method]: event.target.value,
-                            }));
-                            setSaleValidationErrors({});
-                          }}
-                        />
-                      </div>
-                    ))}
-                    {selectedPaymentMethods.includes("efectivo") && (
-                      <div className="space-y-1">
-                        <Label htmlFor="sale-cash-received" className="text-xs">
-                          Efectivo entregado
-                        </Label>
-                        <Input
-                          id="sale-cash-received"
-                          inputMode="decimal"
-                          value={
-                            cashReceived ||
-                            (selectedPaymentMethods.length === 1
-                              ? (effectivePaymentAmounts.efectivo ?? "")
-                              : "")
+                        {label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {selectedPaymentMethods.map((method) => (
+                    <div key={method} className="space-y-1">
+                      <Label htmlFor={`sale-payment-${method}`} className="text-xs">
+                        {salePaymentMethodLabel(method)} asignado
+                      </Label>
+                      <Input
+                        id={`sale-payment-${method}`}
+                        inputMode="decimal"
+                        value={effectivePaymentAmounts[method] ?? ""}
+                        onChange={(event) => {
+                          setPaymentAmounts((current) => ({
+                            ...current,
+                            [method]: event.target.value,
+                          }));
+                          setSaleValidationErrors({});
+                        }}
+                      />
+                    </div>
+                  ))}
+                  {selectedPaymentMethods.includes("efectivo") && (
+                    <div className="space-y-1">
+                      <Label htmlFor="sale-cash-received" className="text-xs">
+                        Efectivo entregado
+                      </Label>
+                      <Input
+                        id="sale-cash-received"
+                        inputMode="decimal"
+                        value={cashReceivedDraft}
+                        onChange={(event) => {
+                          setCashReceived(event.currentTarget.value);
+                          if (saleValidationErrors.paymentType) {
+                            setSaleValidationErrors({ ...saleValidationErrors, paymentType: "" });
                           }
-                          onChange={(event) => setCashReceived(event.target.value)}
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Cambio: {fmtMoney(Number(paymentDraft.change ?? 0), settings.currency)}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  <p className="text-sm font-medium" aria-live="polite">
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap justify-between gap-x-2 text-xs">
+                  <p className="font-medium" aria-live="polite">
                     {Number(paymentDraft.remaining ?? 0) > 0
                       ? `Saldo pendiente: ${fmtMoney(Number(paymentDraft.remaining), settings.currency)}`
                       : Number(paymentDraft.remaining ?? 0) < 0
                         ? `Exceso asignado: ${fmtMoney(Math.abs(Number(paymentDraft.remaining)), settings.currency)}`
                         : `Saldo pendiente: ${fmtMoney(0, settings.currency)}`}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {customerMode === "registered"
-                      ? "El crédito requiere un cliente registrado y activo."
-                      : "Las ventas a clientes ocasionales solo se permiten al contado."}
-                  </p>
-                  {saleValidationErrors.paymentType && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {saleValidationErrors.paymentType}
+                  {selectedPaymentMethods.includes("efectivo") && (
+                    <p className="text-muted-foreground">
+                      Cambio:{" "}
+                      {paymentDraft.change === null
+                        ? "—"
+                        : fmtMoney(Number(paymentDraft.change), settings.currency)}
                     </p>
                   )}
                 </div>
+                <p
+                  id="sale-payment-policy"
+                  className={
+                    paymentType === "credito" ? "text-xs text-muted-foreground" : "sr-only"
+                  }
+                >
+                  {customerMode === "registered"
+                    ? "El crédito requiere un cliente registrado y activo."
+                    : "Las ventas a clientes ocasionales solo se permiten al contado."}
+                </p>
+                {saleValidationErrors.paymentType && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {saleValidationErrors.paymentType}
+                  </p>
+                )}
               </div>
 
               {paymentType === "credito" && (
@@ -1593,37 +1528,26 @@ function SalesPage() {
                 </p>
               )}
             </div>
-            <div className="sale-summary ml-auto w-full sm:w-64 space-y-1 text-sm">
-              <Row label="Subtotal" value={fmtMoney(subtotal, settings.currency)} />
-              <Row
-                label={`ITBIS (${taxPolicyConfig.enabled ? taxPolicyConfig.rate : 0}%)`}
-                value={fmtMoney(tax, settings.currency)}
-              />
-              <div className="h-px bg-border my-1" />
-              <Row label="Estimado" value={fmtMoney(total, settings.currency)} bold />
+            <div className="sale-summary">
+              <dl className="sale-totals">
+                <Row label="Subtotal" value={fmtMoney(subtotal, settings.currency)} />
+                <Row
+                  label={`ITBIS (${taxPolicyConfig.enabled ? taxPolicyConfig.rate : 0}%)`}
+                  value={fmtMoney(tax, settings.currency)}
+                />
+                <Row label="Total estimado" value={fmtMoney(total, settings.currency)} bold />
+              </dl>
               {taxPolicyConfig.enabled &&
                 lines.some((line) => line.taxClassification === "pendiente") && (
                   <p className="text-xs text-destructive" role="alert">
                     Hay productos pendientes de clasificación. Clasifícalos antes de confirmar.
                   </p>
                 )}
-              <p className="text-xs text-muted-foreground">
-                El servidor calculará y confirmará el importe antes de registrar la venta.
-              </p>
             </div>
             <DialogFooter className="sale-entry-actions">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  reset();
-                }}
-                disabled={pending || needsReconciliation}
-              >
+              <Button variant="outline" onClick={reset} disabled={pending || needsReconciliation}>
                 Cancelar
               </Button>
-              <p role="status" className="mr-auto text-sm text-muted-foreground">
-                Venta, stock y crédito se confirman en una operación.
-              </p>
               {needsReconciliation && (
                 <p role="alert" className="text-sm text-destructive">
                   No se recibió confirmación. No repitas la venta; consulta el resultado con la
@@ -1760,11 +1684,9 @@ function SalesPage() {
 
 function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
-    <div
-      className={`flex justify-between ${bold ? "font-semibold text-base" : "text-muted-foreground"}`}
-    >
-      <span>{label}</span>
-      <span className="font-mono text-foreground">{value}</span>
+    <div className={bold ? "min-w-0 font-semibold" : "min-w-0"}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="font-mono text-sm tabular-nums text-foreground">{value}</dd>
     </div>
   );
 }

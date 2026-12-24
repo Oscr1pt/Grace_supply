@@ -75,6 +75,11 @@ DECLARE
   v_before integer;
   v_session_id uuid;
   v_close jsonb;
+  v_second uuid;
+  v_open_request jsonb := jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000207', 'opening_amount', '75.00');
+  v_close_request jsonb;
+  v_history jsonb;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
   SELECT quantity INTO v_before FROM public.inventory WHERE id = v_item;
@@ -131,6 +136,60 @@ BEGIN
   IF (SELECT quantity FROM public.inventory WHERE id = v_item) <> v_before - 1
     OR (SELECT count(*) FROM public.sales) <> v_sales_before + 1 THEN
     RAISE EXCEPTION 'post_close_rejection_changed_financial_or_stock_state';
+  END IF;
+
+  v_second := (public.open_cash_session(v_open_request)->>'session_id')::uuid;
+  IF v_second = v_session_id
+    OR public.open_cash_session(v_open_request)->>'session_id' IS DISTINCT FROM v_second::text
+    OR public.get_cash_control_status()->'session'->>'id' IS DISTINCT FROM v_second::text
+    OR (SELECT business_date FROM public.cash_sessions WHERE id = v_second)
+      IS DISTINCT FROM (SELECT business_date FROM public.cash_sessions WHERE id = v_session_id) THEN
+    RAISE EXCEPTION 'second_shift_on_same_date_not_isolated_or_idempotent';
+  END IF;
+  BEGIN
+    PERFORM public.open_cash_session(v_open_request || jsonb_build_object(
+      'idempotency_key', 'dca50000-0000-4000-8000-000000000208'));
+    RAISE EXCEPTION 'another_open_shift_was_allowed';
+  EXCEPTION WHEN unique_violation THEN
+    IF SQLERRM <> 'cash_session_already_opened' THEN RAISE; END IF;
+  END;
+  PERFORM public.post_cash_movement(jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000209',
+    'direction', 'entrada', 'method', 'efectivo', 'amount', '10.00', 'concept', 'QA segundo turno'));
+  v_result := public.post_sale(v_request || jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000210'));
+  IF (SELECT cash_session_id FROM public.sales WHERE id = (v_result->>'sale_id')::uuid)
+       IS DISTINCT FROM v_second
+    OR (SELECT count(*) FROM public.cash_movements WHERE session_id = v_second) <> 1
+    OR EXISTS (SELECT 1 FROM public.cash_movements WHERE session_id = v_session_id) THEN
+    RAISE EXCEPTION 'second_shift_events_not_isolated';
+  END IF;
+  v_close_request := jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000211', 'session_id', v_second,
+    'counts', jsonb_build_array(
+      jsonb_build_object('method', 'efectivo', 'verified_amount', '125.00'),
+      jsonb_build_object('method', 'tarjeta', 'verified_amount', '60.00'),
+      jsonb_build_object('method', 'transferencia', 'verified_amount', '0.00'),
+      jsonb_build_object('method', 'otro', 'verified_amount', '0.00'),
+      jsonb_build_object('method', 'cheque', 'verified_amount', '0.00')));
+  PERFORM public.close_cash_session(v_close_request);
+  IF public.get_cash_control_status()->'session'->>'id' IS DISTINCT FROM v_second::text
+    OR (SELECT expected_amount FROM public.cash_session_method_counts
+        WHERE session_id = v_session_id AND method = 'efectivo') <> 40.00 THEN
+    RAISE EXCEPTION 'latest_closed_shift_incorrect_or_first_close_changed';
+  END IF;
+  BEGIN
+    PERFORM public.close_cash_session(v_close_request || jsonb_build_object(
+      'idempotency_key', 'dca50000-0000-4000-8000-000000000212', 'session_id', v_session_id));
+    RAISE EXCEPTION 'closed_shift_could_be_changed';
+  EXCEPTION WHEN object_not_in_prerequisite_state THEN
+    IF SQLERRM <> 'cash_session_not_open' THEN RAISE; END IF;
+  END;
+  v_history := public.list_cash_sessions(p_status => 'closed', p_page_size => 1);
+  IF v_history->'items'->0->>'id' IS DISTINCT FROM v_second::text
+    OR public.list_cash_sessions(p_status => 'closed', p_page => 2, p_page_size => 1)
+       ->'items'->0->>'id' IS DISTINCT FROM v_session_id::text THEN
+    RAISE EXCEPTION 'same_day_shifts_not_separately_paginated';
   END IF;
 END
 $enabled_checks$;

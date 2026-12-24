@@ -29,3 +29,9 @@
 - [x] 5.1 Probar autorización SQL directa, RLS, grants, perfil revocado, flag apagado, falta/cierre de sesión y aislamiento entre empleados; verificar que no haya escritura financiera directa.
 - [x] 5.2 Probar carrera entre posting y cierre, apertura/cierre duplicados, límites de día en `America/Santo_Domingo`, totales por método, abonos, reversiones y rollback integral en PostgreSQL local aislado.
 - [x] 5.3 Ejecutar unitarias, integración SQL/Auth/PostgREST disponible, Playwright, TypeScript, ESLint focalizado, Prettier en modo check, build, OpenSpec strict y `git diff --check`; dejar pasos de QA manual sin activar producción.
+
+## 6. Refinamiento de QA: varios turnos en la misma fecha
+
+- [x] 6.1 Aplicar localmente `20261224130000_allow_multiple_cash_shifts_per_day.sql`. Se conservó el índice único de turno abierto y se comprobó que las jornadas y cierres existentes quedaron intactos.
+- [x] 6.2 Verificar en PostgreSQL el segundo turno, sus ventas, su fondo, sus movimientos y su cierre, así como paginación, idempotencia y rechazo de cambios al primer cierre. La prueba con dos conexiones comprobó el bloqueo del índice único. Las pruebas SQL terminaron en rollback.
+- [x] 6.3 Verificar con Playwright que Abrir caja vuelve a estar disponible tras cerrar y que el historial muestra el turno anterior cerrado y el nuevo abierto. Las respuestas de esta prueba visual son sintéticas.

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeftRight,
   ChevronLeft,
@@ -84,7 +85,12 @@ function dateLabel(value: string) {
   }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 }
 
-export function CashControlActions() {
+const cashTurnTime = new Intl.DateTimeFormat("es-DO", {
+  timeZone: "America/Santo_Domingo",
+  timeStyle: "short",
+});
+
+export function CashControlActions({ historyHost }: { historyHost: HTMLDivElement | null }) {
   const { user, can } = useAuth();
   const allowed = Boolean(user && can("cash"));
   const [status, setStatus] = useState<CashControlStatus | null>(null);
@@ -113,6 +119,7 @@ export function CashControlActions() {
   const [responsibles, setResponsibles] = useState<Array<{ id: string; name: string }>>([]);
   const [history, setHistory] = useState<CashSessionHistoryPage | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [detail, setDetail] = useState<CashSessionDetail | null>(null);
@@ -120,6 +127,8 @@ export function CashControlActions() {
   const statusRequest = useRef(0);
   const historyRequest = useRef(0);
   const detailRequest = useRef(0);
+  const historyVisible =
+    allowed && Boolean(status?.enabled) && (dialog === "history" || Boolean(historyHost));
 
   const refreshStatus = useCallback(async () => {
     const request = ++statusRequest.current;
@@ -163,6 +172,7 @@ export function CashControlActions() {
     if (dateRange.error) {
       setHistoryError(dateRange.error);
       setHistory(null);
+      setHistoryLoading(false);
       return;
     }
     setHistoryLoading(true);
@@ -194,13 +204,16 @@ export function CashControlActions() {
   }, [dateRange, filterResult, filterStatus, historyPage, responsible]);
 
   useEffect(() => {
-    if (dialog !== "history" || detail) return;
+    if (!historyVisible || detail) return;
     void refreshHistory();
-  }, [detail, dialog, refreshHistory]);
+    return () => {
+      historyRequest.current += 1;
+    };
+  }, [detail, historyRevision, historyVisible, refreshHistory]);
 
   useEffect(() => {
     let active = true;
-    if (dialog !== "history") return;
+    if (!historyVisible) return;
     void listCashSessionResponsibles()
       .then((result) => {
         if (active) setResponsibles(result);
@@ -211,7 +224,7 @@ export function CashControlActions() {
     return () => {
       active = false;
     };
-  }, [dialog]);
+  }, [historyVisible]);
 
   useEffect(() => {
     let active = true;
@@ -260,6 +273,7 @@ export function CashControlActions() {
         openingAmount: openingAmount.trim(),
         idempotencyKey: crypto.randomUUID(),
       });
+      setHistoryRevision((revision) => revision + 1);
       setDialog(null);
       await refreshStatus();
     } catch (cause) {
@@ -296,12 +310,26 @@ export function CashControlActions() {
     setSaving(true);
     setFormError(null);
     try {
-      await closeCashSession({
+      const closed = await closeCashSession({
         sessionId: status.session.id,
         verified,
         reason,
         idempotencyKey: crypto.randomUUID(),
       });
+      setStatus((current) =>
+        current?.session?.id === closed.sessionId
+          ? {
+              ...current,
+              session: {
+                ...current.session,
+                status: "closed",
+                closedAt: closed.closedAt,
+                closedBy: closed.closedBy,
+              },
+            }
+          : current,
+      );
+      setHistoryRevision((revision) => revision + 1);
       setDialog(null);
       setPreview(null);
       await refreshStatus();
@@ -314,9 +342,9 @@ export function CashControlActions() {
     }
   };
   const openHistory = () => {
+    detailRequest.current += 1;
+    setDetailLoading(false);
     setDetail(null);
-    setHistoryPage(1);
-    setHistoryError(null);
     setDialog("history");
   };
   const showDetail = async (id: string) => {
@@ -345,12 +373,26 @@ export function CashControlActions() {
     setHistoryPage(1);
   };
 
-  if (!allowed) return null;
-  if (loading)
+  const historyNotice = (message: string) =>
+    historyHost
+      ? createPortal(
+          <>
+            <h2 className="text-lg font-semibold">Historial de cuadres</h2>
+            <p className="text-sm text-muted-foreground">{message}</p>
+          </>,
+          historyHost,
+        )
+      : null;
+
+  if (!allowed) return historyNotice("No tienes acceso al historial de caja.");
+  if (loading && !status)
     return (
-      <span className="text-xs text-muted-foreground" role="status">
-        Consultando caja…
-      </span>
+      <>
+        {historyNotice("Consultando caja…")}
+        <span className="text-xs text-muted-foreground" role="status">
+          Consultando caja…
+        </span>
+      </>
     );
   if (error)
     return (
@@ -364,29 +406,350 @@ export function CashControlActions() {
         </Button>
       </div>
     );
-  if (!status?.enabled) return null;
+  if (!status?.enabled) return historyNotice("El control de caja está desactivado.");
 
   const openSession = status.session?.status === "open" ? status.session : null;
   const currentOpenSession = openSession?.businessDate === status.businessDate;
-  const closedToday = status.session?.status === "closed";
+  const closedToday =
+    status.session?.status === "closed" && status.session.businessDate === status.businessDate;
+
+  const historyContent = detail ? (
+    <div className="max-h-[min(68dvh,38rem)] space-y-4 overflow-y-auto pr-1">
+      <Button variant="ghost" size="sm" onClick={() => setDetail(null)}>
+        <ChevronLeft className="mr-1 h-4 w-4" />
+        Volver al historial
+      </Button>
+      <div className="grid gap-2 text-sm sm:grid-cols-2">
+        <p>
+          Fecha <strong className="block">{dateLabel(detail.session.businessDate)}</strong>
+        </p>
+        <p>
+          Estado{" "}
+          <strong className="block">
+            {detail.session.status === "open" ? "Abierta" : "Cerrada"}
+          </strong>
+        </p>
+        <p>
+          Apertura{" "}
+          <strong className="block">
+            {detail.session.openedByName} · {cashTurnTime.format(new Date(detail.session.openedAt))}
+          </strong>
+        </p>
+        <p>
+          Fondo inicial <strong className="block">{money(detail.session.openingAmount)}</strong>
+        </p>
+      </div>
+      <div>
+        <h3 className="mb-2 text-sm font-semibold">Movimientos de caja</h3>
+        {detail.movements.length ? (
+          detail.movements.map((movement) => (
+            <div key={movement.id} className="flex justify-between gap-3 border-t py-2 text-sm">
+              <span>
+                {movement.direction === "entrada" ? "Entrada" : "Salida"} · {movement.concept}
+                <small className="block text-muted-foreground">
+                  {movement.method} · {movement.actorName}
+                </small>
+              </span>
+              <strong>{money(movement.amount)}</strong>
+            </div>
+          ))
+        ) : (
+          <p className="text-sm text-muted-foreground">Sin movimientos manuales.</p>
+        )}
+      </div>
+      {detail.closure && (
+        <div>
+          <h3 className="mb-2 text-sm font-semibold">Importes del cierre</h3>
+          {detail.closure.counts.map((count) => (
+            <div key={count.method} className="grid grid-cols-4 gap-2 border-t py-2 text-xs">
+              <span>{METHODS.find((item) => item.value === count.method)?.label}</span>
+              <span>Esp. {money(count.expectedAmount)}</span>
+              <span>Ver. {money(count.verifiedAmount)}</span>
+              <strong className={count.difference === "0.00" ? "" : "text-destructive"}>
+                Dif. {money(count.difference)}
+              </strong>
+            </div>
+          ))}
+          <p className="mt-2 text-sm text-muted-foreground">
+            Crédito informativo: {money(detail.closure.creditSalesTotal)}
+            {detail.closure.reason ? ` · Motivo: ${detail.closure.reason}` : ""}
+          </p>
+        </div>
+      )}
+      {historyError && (
+        <p role="alert" className="text-sm text-destructive">
+          {historyError}
+        </p>
+      )}
+    </div>
+  ) : (
+    <>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <div className="space-y-1">
+          <Label className="text-xs">Período</Label>
+          <Select
+            value={period}
+            onValueChange={(value) => {
+              setPeriod(value as HistoryPeriod);
+              setHistoryPage(1);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos</SelectItem>
+              <SelectItem value="today">Hoy</SelectItem>
+              <SelectItem value="last7">Últimos 7 días</SelectItem>
+              <SelectItem value="month">Este mes</SelectItem>
+              <SelectItem value="custom">Personalizado</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Responsable</Label>
+          <Select
+            value={responsible}
+            onValueChange={(value) => {
+              setResponsible(value);
+              setHistoryPage(1);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos</SelectItem>
+              {responsibles.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name || item.id.slice(0, 8)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Estado</Label>
+          <Select
+            value={filterStatus}
+            onValueChange={(value) => {
+              setFilterStatus(value);
+              setHistoryPage(1);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos</SelectItem>
+              <SelectItem value="open">Abierta</SelectItem>
+              <SelectItem value="closed">Cerrada</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Resultado</Label>
+          <Select
+            value={filterResult}
+            onValueChange={(value) => {
+              setFilterResult(value);
+              setHistoryPage(1);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos</SelectItem>
+              <SelectItem value="sin_diferencias">Sin diferencias</SelectItem>
+              <SelectItem value="con_diferencias">Con diferencias</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {period === "custom" && (
+          <>
+            <div className="space-y-1">
+              <Label htmlFor="cash-from" className="text-xs">
+                Desde
+              </Label>
+              <Input
+                id="cash-from"
+                type="date"
+                value={customFrom}
+                onChange={(e) => {
+                  setCustomFrom(e.target.value);
+                  setHistoryPage(1);
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="cash-to" className="text-xs">
+                Hasta
+              </Label>
+              <Input
+                id="cash-to"
+                type="date"
+                value={customTo}
+                onChange={(e) => {
+                  setCustomTo(e.target.value);
+                  setHistoryPage(1);
+                }}
+              />
+            </div>
+          </>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sm:col-span-3 sm:justify-self-end"
+          onClick={clearFilters}
+        >
+          <RotateCcw className="mr-1 h-3.5 w-3.5" />
+          Limpiar filtros
+        </Button>
+      </div>
+      {historyError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 text-sm text-destructive"
+        >
+          {historyError}
+          <Button size="sm" variant="outline" onClick={() => void refreshHistory()}>
+            Reintentar
+          </Button>
+        </div>
+      )}
+      <div className="cash-history-table max-h-[min(52dvh,28rem)] overflow-auto rounded-md border border-border/60">
+        <table className="w-full min-w-[36rem] text-sm">
+          <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
+            <tr>
+              <th className="p-2">Fecha</th>
+              <th className="p-2">Responsable</th>
+              <th className="p-2">Estado</th>
+              <th className="p-2">Resultado</th>
+              <th className="p-2 text-right">Detalle</th>
+            </tr>
+          </thead>
+          <tbody>
+            {historyLoading && (
+              <tr>
+                <td className="p-3 text-muted-foreground" colSpan={5}>
+                  Cargando jornadas…
+                </td>
+              </tr>
+            )}
+            {!historyLoading &&
+              history?.items.map((item) => (
+                <tr key={item.id} className="border-t border-border/70">
+                  <td className="p-2">
+                    {dateLabel(item.businessDate)}
+                    <span className="block text-xs text-muted-foreground">
+                      {cashTurnTime.format(new Date(item.openedAt))}
+                    </span>
+                  </td>
+                  <td className="p-2">{item.openedByName}</td>
+                  <td className="p-2">{item.status === "open" ? "Abierta" : "Cerrada"}</td>
+                  <td className="p-2">
+                    {item.status === "open"
+                      ? "Pendiente"
+                      : item.hasDifference
+                        ? "Con diferencias"
+                        : "Sin diferencias"}
+                  </td>
+                  <td className="p-2 text-right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={detailLoading}
+                      onClick={() => void showDetail(item.id)}
+                    >
+                      Ver
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            {!historyLoading && history?.items.length === 0 && (
+              <tr>
+                <td className="p-4 text-center text-muted-foreground" colSpan={5}>
+                  No hay jornadas para estos filtros.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
+        <span>
+          {history?.totalCount ?? 0} jornadas
+          {history && history.totalCount > 0
+            ? ` · Página ${history.page} de ${Math.ceil(history.totalCount / history.pageSize)}`
+            : ""}
+        </span>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={historyPage <= 1 || historyLoading}
+            onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
+          >
+            <ChevronLeft className="mr-1 h-4 w-4" />
+            Anterior
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={
+              !history ||
+              historyPage >= Math.ceil(history.totalCount / history.pageSize) ||
+              historyLoading
+            }
+            onClick={() => setHistoryPage((page) => page + 1)}
+          >
+            Siguiente
+            <ChevronRight className="ml-1 h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <>
+      {historyHost &&
+        dialog !== "history" &&
+        createPortal(
+          <>
+            <h2 className="text-lg font-semibold">
+              {detail ? "Detalle de jornada" : "Historial de cuadres"}
+            </h2>
+            {historyContent}
+          </>,
+          historyHost,
+        )}
       <div className="flex flex-wrap items-center gap-2">
-        {openSession ? (
-          <span className="hidden text-xs text-muted-foreground md:inline">
-            {currentOpenSession ? "Caja abierta" : "Jornada pendiente"} ·{" "}
-            {dateLabel(openSession.businessDate)}
+        {openSession && currentOpenSession ? (
+          <span
+            className="cash-open-status"
+            role="status"
+            title={dateLabel(openSession.businessDate)}
+          >
+            <span aria-hidden="true" />
+            Caja abierta
+          </span>
+        ) : openSession ? (
+          <span className="text-xs text-muted-foreground">
+            Jornada pendiente · {dateLabel(openSession.businessDate)}
           </span>
         ) : closedToday ? (
           <span className="hidden text-xs text-muted-foreground md:inline">
             Jornada cerrada · {dateLabel(status.session!.businessDate)}
           </span>
         ) : null}
-        {!openSession && !closedToday && (
+        {!openSession && (
           <Button
             size="sm"
             variant="outline"
+            disabled={loading || saving}
             onClick={() => {
               setDialog("open");
               setFormError(null);
@@ -396,10 +759,22 @@ export function CashControlActions() {
             Abrir caja
           </Button>
         )}
+        {openSession && (
+          <Button
+            size="sm"
+            className="bg-[#D4AF37] text-black hover:bg-[#E5C158]"
+            disabled={loading || saving}
+            onClick={() => setDialog("close")}
+          >
+            <ClipboardCheck className="mr-1.5 h-4 w-4" />
+            Cuadrar caja
+          </Button>
+        )}
         {openSession && currentOpenSession && (
           <Button
             size="sm"
             variant="outline"
+            disabled={loading || saving}
             onClick={() => {
               setDialog("movement");
               setFormError(null);
@@ -407,16 +782,6 @@ export function CashControlActions() {
           >
             <ArrowLeftRight className="mr-1.5 h-4 w-4" />
             Movimiento
-          </Button>
-        )}
-        {openSession && (
-          <Button
-            size="sm"
-            className="bg-[#D4AF37] text-black hover:bg-[#E5C158]"
-            onClick={() => setDialog("close")}
-          >
-            <ClipboardCheck className="mr-1.5 h-4 w-4" />
-            Cuadrar caja
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={openHistory}>
@@ -637,14 +1002,16 @@ export function CashControlActions() {
                             </span>
                             <Input
                               aria-label={`Importe verificado ${count.method}`}
+                              type="text"
                               inputMode="decimal"
                               value={verified[count.method]}
-                              onChange={(e) =>
+                              onChange={(event) => {
+                                const draft = event.currentTarget.value;
                                 setVerified((current) => ({
                                   ...current,
-                                  [count.method]: e.target.value,
-                                }))
-                              }
+                                  [count.method]: draft,
+                                }));
+                              }}
                               className="h-8 px-2 text-right font-mono text-xs"
                             />
                             <span
@@ -703,308 +1070,7 @@ export function CashControlActions() {
               <DialogHeader className="mb-1">
                 <DialogTitle>{detail ? "Detalle de jornada" : "Historial de cuadres"}</DialogTitle>
               </DialogHeader>
-              {detail ? (
-                <div className="max-h-[min(68dvh,38rem)] space-y-4 overflow-y-auto pr-1">
-                  <Button variant="ghost" size="sm" onClick={() => setDetail(null)}>
-                    <ChevronLeft className="mr-1 h-4 w-4" />
-                    Volver al historial
-                  </Button>
-                  <div className="grid gap-2 text-sm sm:grid-cols-2">
-                    <p>
-                      Fecha{" "}
-                      <strong className="block">{dateLabel(detail.session.businessDate)}</strong>
-                    </p>
-                    <p>
-                      Estado{" "}
-                      <strong className="block">
-                        {detail.session.status === "open" ? "Abierta" : "Cerrada"}
-                      </strong>
-                    </p>
-                    <p>
-                      Apertura <strong className="block">{detail.session.openedByName}</strong>
-                    </p>
-                    <p>
-                      Fondo inicial{" "}
-                      <strong className="block">{money(detail.session.openingAmount)}</strong>
-                    </p>
-                  </div>
-                  <div>
-                    <h3 className="mb-2 text-sm font-semibold">Movimientos de caja</h3>
-                    {detail.movements.length ? (
-                      detail.movements.map((movement) => (
-                        <div
-                          key={movement.id}
-                          className="flex justify-between gap-3 border-t py-2 text-sm"
-                        >
-                          <span>
-                            {movement.direction === "entrada" ? "Entrada" : "Salida"} ·{" "}
-                            {movement.concept}
-                            <small className="block text-muted-foreground">
-                              {movement.method} · {movement.actorName}
-                            </small>
-                          </span>
-                          <strong>{money(movement.amount)}</strong>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-sm text-muted-foreground">Sin movimientos manuales.</p>
-                    )}
-                  </div>
-                  {detail.closure && (
-                    <div>
-                      <h3 className="mb-2 text-sm font-semibold">Importes del cierre</h3>
-                      {detail.closure.counts.map((count) => (
-                        <div
-                          key={count.method}
-                          className="grid grid-cols-4 gap-2 border-t py-2 text-xs"
-                        >
-                          <span>{METHODS.find((item) => item.value === count.method)?.label}</span>
-                          <span>Esp. {money(count.expectedAmount)}</span>
-                          <span>Ver. {money(count.verifiedAmount)}</span>
-                          <strong className={count.difference === "0.00" ? "" : "text-destructive"}>
-                            Dif. {money(count.difference)}
-                          </strong>
-                        </div>
-                      ))}
-                      <p className="mt-2 text-sm text-muted-foreground">
-                        Crédito informativo: {money(detail.closure.creditSalesTotal)}
-                        {detail.closure.reason ? ` · Motivo: ${detail.closure.reason}` : ""}
-                      </p>
-                    </div>
-                  )}
-                  {historyError && (
-                    <p role="alert" className="text-sm text-destructive">
-                      {historyError}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <Label className="text-xs">Período</Label>
-                      <Select
-                        value={period}
-                        onValueChange={(value) => {
-                          setPeriod(value as HistoryPeriod);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">Todos</SelectItem>
-                          <SelectItem value="today">Hoy</SelectItem>
-                          <SelectItem value="last7">Últimos 7 días</SelectItem>
-                          <SelectItem value="month">Este mes</SelectItem>
-                          <SelectItem value="custom">Personalizado</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Responsable</Label>
-                      <Select
-                        value={responsible}
-                        onValueChange={(value) => {
-                          setResponsible(value);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">Todos</SelectItem>
-                          {responsibles.map((item) => (
-                            <SelectItem key={item.id} value={item.id}>
-                              {item.name || item.id.slice(0, 8)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Estado</Label>
-                      <Select
-                        value={filterStatus}
-                        onValueChange={(value) => {
-                          setFilterStatus(value);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">Todos</SelectItem>
-                          <SelectItem value="open">Abierta</SelectItem>
-                          <SelectItem value="closed">Cerrada</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Resultado</Label>
-                      <Select
-                        value={filterResult}
-                        onValueChange={(value) => {
-                          setFilterResult(value);
-                          setHistoryPage(1);
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">Todos</SelectItem>
-                          <SelectItem value="sin_diferencias">Sin diferencias</SelectItem>
-                          <SelectItem value="con_diferencias">Con diferencias</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {period === "custom" && (
-                      <>
-                        <div className="space-y-1">
-                          <Label htmlFor="cash-from" className="text-xs">
-                            Desde
-                          </Label>
-                          <Input
-                            id="cash-from"
-                            type="date"
-                            value={customFrom}
-                            onChange={(e) => {
-                              setCustomFrom(e.target.value);
-                              setHistoryPage(1);
-                            }}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="cash-to" className="text-xs">
-                            Hasta
-                          </Label>
-                          <Input
-                            id="cash-to"
-                            type="date"
-                            value={customTo}
-                            onChange={(e) => {
-                              setCustomTo(e.target.value);
-                              setHistoryPage(1);
-                            }}
-                          />
-                        </div>
-                      </>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="sm:col-span-3 sm:justify-self-end"
-                      onClick={clearFilters}
-                    >
-                      <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                      Limpiar filtros
-                    </Button>
-                  </div>
-                  {historyError && (
-                    <div
-                      role="alert"
-                      className="flex items-center justify-between gap-2 text-sm text-destructive"
-                    >
-                      {historyError}
-                      <Button size="sm" variant="outline" onClick={() => void refreshHistory()}>
-                        Reintentar
-                      </Button>
-                    </div>
-                  )}
-                  <div className="max-h-[min(52dvh,28rem)] overflow-auto rounded-md border border-border/60">
-                    <table className="w-full min-w-[36rem] text-sm">
-                      <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
-                        <tr>
-                          <th className="p-2">Fecha</th>
-                          <th className="p-2">Responsable</th>
-                          <th className="p-2">Estado</th>
-                          <th className="p-2">Resultado</th>
-                          <th className="p-2 text-right">Detalle</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {historyLoading && (
-                          <tr>
-                            <td className="p-3 text-muted-foreground" colSpan={5}>
-                              Cargando jornadas…
-                            </td>
-                          </tr>
-                        )}
-                        {!historyLoading &&
-                          history?.items.map((item) => (
-                            <tr key={item.id} className="border-t border-border/70">
-                              <td className="p-2">{dateLabel(item.businessDate)}</td>
-                              <td className="p-2">{item.openedByName}</td>
-                              <td className="p-2">
-                                {item.status === "open" ? "Abierta" : "Cerrada"}
-                              </td>
-                              <td className="p-2">
-                                {item.status === "open"
-                                  ? "Pendiente"
-                                  : item.hasDifference
-                                    ? "Con diferencias"
-                                    : "Sin diferencias"}
-                              </td>
-                              <td className="p-2 text-right">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={detailLoading}
-                                  onClick={() => void showDetail(item.id)}
-                                >
-                                  Ver
-                                </Button>
-                              </td>
-                            </tr>
-                          ))}
-                        {!historyLoading && history?.items.length === 0 && (
-                          <tr>
-                            <td className="p-4 text-center text-muted-foreground" colSpan={5}>
-                              No hay jornadas para estos filtros.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 border-t pt-3 text-sm">
-                    <span>
-                      {history?.totalCount ?? 0} jornadas
-                      {history && history.totalCount > 0
-                        ? ` · Página ${history.page} de ${Math.ceil(history.totalCount / history.pageSize)}`
-                        : ""}
-                    </span>
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={historyPage <= 1 || historyLoading}
-                        onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
-                      >
-                        <ChevronLeft className="mr-1 h-4 w-4" />
-                        Anterior
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          !history ||
-                          historyPage >= Math.ceil(history.totalCount / history.pageSize) ||
-                          historyLoading
-                        }
-                        onClick={() => setHistoryPage((page) => page + 1)}
-                      >
-                        Siguiente
-                        <ChevronRight className="ml-1 h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
+              {historyContent}
             </>
           )}
         </DialogContent>

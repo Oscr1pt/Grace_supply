@@ -11,7 +11,7 @@ export function SaleBarcodeInput({
 }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   return (
-    <div className="space-y-1 px-3 pt-3">
+    <div className="space-y-1">
       <label htmlFor="sale-barcode" className="flex items-center gap-1.5 text-xs font-semibold">
         <Barcode className="size-4 text-[#D4AF37]" aria-hidden="true" />
         Escanear producto
@@ -44,9 +44,6 @@ export function SaleBarcodeInput({
       >
         {feedback?.message ?? "El producto se agregará automáticamente al escanear."}
       </p>
-      <div className="flex items-center gap-2 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-        o buscar manualmente
-      </div>
     </div>
   );
 }
