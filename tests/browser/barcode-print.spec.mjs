@@ -13,7 +13,12 @@ const cases = [
 
 for (const [widthMm, heightMm, barWidth, barHeight, sku, showPrice] of cases) {
   test(`${widthMm} × ${heightMm} mm prints one isolated label`, async ({ page }, testInfo) => {
-    await page.goto("/tests/fixtures/barcode-print.html");
+    await page.goto("/");
+    await page.evaluate(async () => {
+      const { printBarcodeLabel } = await import("/src/lib/barcodePrint.ts");
+      window.printTestLabel = printBarcodeLabel;
+      document.body.innerHTML = "<h1>Inventario de prueba</h1>";
+    });
     await page.waitForFunction(() => typeof window.printTestLabel === "function");
     const layout = await page.evaluate(
       ({ widthMm, heightMm, barWidth, barHeight, sku, showPrice }) =>

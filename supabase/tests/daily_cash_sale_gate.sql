@@ -73,6 +73,8 @@ DECLARE
   v_retry jsonb;
   v_session jsonb;
   v_before integer;
+  v_session_id uuid;
+  v_close jsonb;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
   SELECT quantity INTO v_before FROM public.inventory WHERE id = v_item;
@@ -89,13 +91,46 @@ BEGIN
 
   v_session := public.open_cash_session(jsonb_build_object(
     'idempotency_key', 'dca50000-0000-4000-8000-000000000203', 'opening_amount', '0.00'));
-  v_result := public.post_sale(jsonb_set(v_request, '{idempotency_key}', '"dca50000-0000-4000-8000-000000000204"'::jsonb));
-  v_retry := public.post_sale(jsonb_set(v_request, '{idempotency_key}', '"dca50000-0000-4000-8000-000000000204"'::jsonb));
+  v_session_id := (v_session->>'session_id')::uuid;
+  v_request := v_request || jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000204',
+    'payment_allocations', jsonb_build_array(
+      jsonb_build_object('method', 'efectivo', 'amount', '40.00'),
+      jsonb_build_object('method', 'tarjeta', 'amount', '60.00')));
+  v_result := public.post_sale(v_request);
+  v_retry := public.post_sale(v_request);
   IF v_result->>'sale_id' IS DISTINCT FROM v_retry->>'sale_id'
     OR (SELECT cash_session_id FROM public.sales WHERE id = (v_result->>'sale_id')::uuid)
       IS DISTINCT FROM (v_session->>'session_id')::uuid
     OR (SELECT quantity FROM public.inventory WHERE id = v_item) <> v_before - 1 THEN
     RAISE EXCEPTION 'sale_not_atomically_linked_or_idempotent';
+  END IF;
+
+  v_close := public.close_cash_session(jsonb_build_object(
+    'idempotency_key', 'dca50000-0000-4000-8000-000000000205',
+    'session_id', v_session_id,
+    'counts', jsonb_build_array(
+      jsonb_build_object('method', 'efectivo', 'verified_amount', '40.00'),
+      jsonb_build_object('method', 'tarjeta', 'verified_amount', '60.00'),
+      jsonb_build_object('method', 'transferencia', 'verified_amount', '0.00'),
+      jsonb_build_object('method', 'otro', 'verified_amount', '0.00'),
+      jsonb_build_object('method', 'cheque', 'verified_amount', '0.00'))));
+  IF v_close->>'status' IS DISTINCT FROM 'closed'
+    OR (SELECT count(*) FROM public.cash_session_method_counts
+        WHERE session_id = v_session_id AND difference = 0) <> 5 THEN
+    RAISE EXCEPTION 'mixed_sale_did_not_close_without_difference';
+  END IF;
+
+  BEGIN
+    PERFORM public.post_sale(v_request || jsonb_build_object(
+      'idempotency_key', 'dca50000-0000-4000-8000-000000000206'));
+    RAISE EXCEPTION 'sale_after_close_was_allowed';
+  EXCEPTION WHEN object_not_in_prerequisite_state THEN
+    IF SQLERRM <> 'cash_session_not_open' THEN RAISE; END IF;
+  END;
+  IF (SELECT quantity FROM public.inventory WHERE id = v_item) <> v_before - 1
+    OR (SELECT count(*) FROM public.sales) <> v_sales_before + 1 THEN
+    RAISE EXCEPTION 'post_close_rejection_changed_financial_or_stock_state';
   END IF;
 END
 $enabled_checks$;

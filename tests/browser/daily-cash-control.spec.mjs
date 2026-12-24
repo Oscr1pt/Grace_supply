@@ -364,7 +364,11 @@ test.describe.serial("daily shared cash control", () => {
     expect(Date.now() - closeStartedAt).toBeGreaterThanOrEqual(1500);
     await expect(page.getByText(/Jornada cerrada/)).toBeVisible();
 
-    await page.getByRole("button", { name: "Cuadres" }).click();
+    await page
+      .getByRole("navigation", { name: "Vistas de ventas" })
+      .getByRole("button", { name: "Cuadres" })
+      .click();
+    await page.getByRole("button", { name: "Cuadres" }).first().click();
     await expect(page.getByText("Historial de cuadres")).toBeVisible();
     await expect(page.getByText("Con diferencias")).toBeVisible();
     const historyDialog = page.getByRole("dialog");
