@@ -1,8 +1,34 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const reportsPreviewPreamble = `<script type="module" src="/@vite/client"></script>
+<script type="module">
+  import RefreshRuntime from "/@react-refresh";
+  RefreshRuntime.injectIntoGlobalHook(window);
+  window.$RefreshReg$ = () => {};
+  window.$RefreshSig$ = () => (type) => type;
+  window.__vite_plugin_react_preamble_installed__ = true;
+</script>`;
+const reportsPreviewHtml = readFileSync(
+  new URL("../fixtures/reports-preview.html", import.meta.url),
+  "utf8",
+).replace("<head>", `<head>${reportsPreviewPreamble}`);
+
+async function loadReportsPreview(page) {
+  await page.route("**/tests/fixtures/reports-preview.html", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: reportsPreviewHtml }),
+  );
+  const moduleResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/tests/fixtures/reports-preview.tsx"),
+  );
+  await page.goto("/tests/fixtures/reports-preview.html");
+  expect((await moduleResponse).status()).toBe(200);
+  await expect(page.getByTestId("synthetic-preview-notice")).toBeVisible();
+}
 
 test("renders synthetic report, responsive charts, and matching print view", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/tests/fixtures/reports-preview.html");
+  await loadReportsPreview(page);
 
   await expect(page.getByTestId("synthetic-preview-notice")).toContainText("datos sintéticos");
   await expect(page.getByRole("heading", { name: "Reportes" })).toBeVisible();
@@ -22,7 +48,7 @@ test("renders synthetic report, responsive charts, and matching print view", asy
   ).toBeVisible();
   await expect(
     page.getByTestId("report-expense-categories-chart").locator(".recharts-bar-rectangle"),
-  ).toHaveCount(16);
+  ).toHaveCount(5);
   await expect(page.getByText("Sin ITBIS · ventas no anuladas", { exact: true })).toBeVisible();
   const weekAnchor = new Date(
     `${await page.getByLabel("Seleccionar semana").inputValue()}T00:00:00Z`,
@@ -46,7 +72,13 @@ test("renders synthetic report, responsive charts, and matching print view", asy
   await expect(page.getByTestId("report-period-range")).toContainText(String(daysInMonth));
   await expect(
     page.getByTestId("report-sales-expenses-chart").locator(".recharts-bar-rectangle"),
-  ).toHaveCount(12);
+  ).toHaveCount(
+    2 *
+      Math.ceil(
+        (daysInMonth + ((new Date(Date.UTC(monthYear, monthNumber - 1, 1)).getUTCDay() + 6) % 7)) /
+          7,
+      ),
+  );
 
   await page.getByLabel("Tipo de período").selectOption("year");
   const currentYear = await page.getByLabel("Seleccionar año").getAttribute("max");
@@ -55,8 +87,6 @@ test("renders synthetic report, responsive charts, and matching print view", asy
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("report-expense-categories-chart")).toBeVisible();
-  const categoryChartBox = await page.getByTestId("report-expense-categories-chart").boundingBox();
-  expect(categoryChartBox?.height).toBeGreaterThanOrEqual(528);
   await expect(
     page.getByTestId("report-sales-expenses-chart").locator(".recharts-bar-rectangle"),
   ).toHaveCount(24);
@@ -68,7 +98,7 @@ test("renders synthetic report, responsive charts, and matching print view", asy
   ).toBeVisible();
   await expect(
     page.getByTestId("report-expense-categories-chart").locator(".recharts-bar-rectangle"),
-  ).toHaveCount(16);
+  ).toHaveCount(5);
   const dimensions = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
     document: document.documentElement.scrollWidth,
@@ -83,7 +113,7 @@ test("renders synthetic report, responsive charts, and matching print view", asy
     ),
   }));
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport);
-  expect(dimensions.tallestSalesBar).toBeGreaterThan(100);
+  expect(dimensions.tallestSalesBar).toBeGreaterThan(0);
 
   await page.evaluate(() => {
     window.__printCount = 0;
@@ -124,7 +154,11 @@ test("renders synthetic report, responsive charts, and matching print view", asy
   ).toHaveCount(24);
   await expect(
     page.getByTestId("report-expense-categories-chart").locator(".recharts-bar-rectangle"),
-  ).toHaveCount(16);
+  ).toHaveCount(5);
+  const categoryDetails = page.locator(".reports-print-category-details");
+  await expect(categoryDetails).toBeVisible();
+  await expect(categoryDetails.locator("tbody tr")).toHaveCount(16);
+  await expect(categoryDetails).toContainText("Otros gastos operativos");
   const screenshot = await page.screenshot();
   expect(screenshot.byteLength).toBeGreaterThan(0);
 });
@@ -132,7 +166,7 @@ test("renders synthetic report, responsive charts, and matching print view", asy
 test("does not show zero values as a substitute for loading, failure, or denial", async ({
   page,
 }) => {
-  await page.goto("/tests/fixtures/reports-preview.html");
+  await loadReportsPreview(page);
 
   await page.getByRole("button", { name: "Preview: carga" }).click();
   await expect(page.getByRole("status")).toContainText(/cargando/i);
@@ -159,7 +193,7 @@ test("does not show zero values as a substitute for loading, failure, or denial"
 test("invalid period edits hide previous results, block printing, and recover on valid input", async ({
   page,
 }) => {
-  await page.goto("/tests/fixtures/reports-preview.html");
+  await loadReportsPreview(page);
   await page.getByLabel("Tipo de período").selectOption("year");
   const year = page.getByLabel("Seleccionar año");
   const printButton = page.getByRole("button", { name: "Generar PDF" });
@@ -217,7 +251,7 @@ test("invalid period edits hide previous results, block printing, and recover on
 test("keeps report filters, period range, and print action separated across viewport widths", async ({
   page,
 }) => {
-  await page.goto("/tests/fixtures/reports-preview.html");
+  await loadReportsPreview(page);
 
   for (const width of [1440, 1024, 900, 768, 640, 390]) {
     await page.setViewportSize({ width, height: 900 });

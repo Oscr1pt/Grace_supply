@@ -106,7 +106,10 @@ function reportFor(periodType, anchorDate) {
   };
 }
 
-async function signInSyntheticAdmin(page) {
+async function signInSyntheticAdmin(
+  page,
+  { inventoryProfile = profile, inventoryMode, save } = {},
+) {
   const tokenNow = Math.floor(Date.now() / 1000);
   const accessToken = `${base64Url({ alg: "HS256", typ: "JWT" })}.${base64Url({
     sub: adminId,
@@ -134,12 +137,25 @@ async function signInSyntheticAdmin(page) {
     const url = new URL(route.request().url());
     const table = url.pathname.split("/").at(-1);
     let data = [];
-    if (table === "user_profiles") data = [profile];
+    if (table === "user_profiles") data = [inventoryProfile];
     if (table === "settings") data = [settings];
-    if (table === "inventory") data = inventory;
+    if (table === "inventory") {
+      const mode = inventoryMode?.();
+      if (mode === "error") {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ code: "XX000", message: "Synthetic inventory failure" }),
+        });
+        return;
+      }
+      data = mode === "empty" ? [] : inventory;
+    }
     if (url.pathname.endsWith("/rpc/get_business_report")) {
       const body = route.request().postDataJSON();
       data = reportFor(body.p_period_type, body.p_anchor_date);
+    } else if (table === "save_sales_tax_v1" && save) {
+      data = save(route.request().postDataJSON().p_request);
     } else if (url.pathname.includes("/rpc/")) {
       data = { records: [], total_count: 0 };
     }
@@ -171,6 +187,55 @@ async function signInSyntheticAdmin(page) {
   expect(authError).toBeNull();
   await page.waitForURL("**/dashboard");
 }
+
+test("settings preserves edits across tabs and validates before saving", async ({ page }) => {
+  test.setTimeout(60_000);
+  const writes = [];
+  await signInSyntheticAdmin(page, {
+    save(patch) {
+      writes.push(patch);
+      return { ...settings, ...patch };
+    },
+  });
+  await page.goto("/settings");
+  const name = page.getByRole("textbox", { name: "Nombre del negocio" });
+  const submit = page.getByRole("button", { name: "Guardar ajustes" });
+  await expect(name).toHaveValue(settings.business_name);
+  await name.clear();
+  await submit.click();
+  await expect(page.getByText("Escribe el nombre del negocio.")).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await name.fill("Grace Supply QA");
+  await page.getByRole("tab", { name: "Etiquetas" }).click();
+  await page.getByRole("tab", { name: "Negocio" }).click();
+  await expect(name).toHaveValue("Grace Supply QA");
+  await submit.click();
+  await expect(page.getByText("Ajustes del negocio guardados")).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].business_name).toBe("Grace Supply QA");
+});
+
+test("inventory distinguishes an empty catalog from a failed read and preserves row access", async ({
+  page,
+}) => {
+  let mode = "empty";
+  await signInSyntheticAdmin(page, {
+    inventoryMode: () => mode,
+    inventoryProfile: { ...profile, role: "employee", permissions: ["dashboard", "inventory"] },
+  });
+  await page.goto("/inventory");
+  await expect(page.getByText(/Aún no hay productos/)).toBeVisible();
+  mode = "error";
+  await page.reload();
+  await expect(page.getByText(/No se pudo cargar el catálogo/)).toBeVisible();
+  mode = "loaded";
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(page.getByRole("button", { name: "Editar Producto de prueba 01" })).toBeVisible();
+  await page.getByRole("button", { name: "Editar Producto de prueba 01" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Editar producto" })).toBeVisible();
+  await expect(dialog.getByLabel(/precio de venta/i)).toBeDisabled();
+});
 
 async function expectNoDocumentOverflow(page, width, height, routeName) {
   const measurements = await page.evaluate(() => {
