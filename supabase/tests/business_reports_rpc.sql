@@ -2,6 +2,12 @@
 -- Supabase local database. All fixture writes are rolled back at the end.
 BEGIN;
 
+-- Historical fixture rows must not be assigned to a current cash shift.
+-- Use a disposable database with no open shift. This setting rolls back with the test.
+UPDATE public.settings SET cash_control_enabled = false
+WHERE id = '00000000-0000-0000-0000-000000000001'::uuid
+  AND cash_control_enabled;
+
 DO $setup$
 DECLARE
   v_admin constant uuid := 'a5000000-0000-4000-8000-000000000001';
@@ -254,6 +260,11 @@ $active_admin_b$;
 RESET ROLE;
 
 -- The last-admin protection must still reject revoking administrator B.
+-- Isolate this case from administrators copied into a disposable QA database.
+UPDATE public.user_profiles SET active = false
+WHERE role = 'admin' AND active
+  AND auth_user_id <> 'a5000000-0000-4000-8000-000000000004';
+
 DO $last_admin_guard$
 BEGIN
   BEGIN

@@ -133,6 +133,11 @@ El reporte SHALL permitir imprimir o guardar como PDF un documento informativo q
 - **WHEN** se imprime un reporte ya cargado
 - **THEN** períodos, indicadores, agrupaciones, importes y resumen coinciden con la pantalla para la misma respuesta de consulta.
 
+#### Scenario: Paginación y separación del reporte impreso
+
+- **WHEN** se imprime un reporte semanal, mensual o anual
+- **THEN** se aplican márgenes A4 y separación entre indicadores y gráficos; las tarjetas, gráficos y filas de detalle se mantienen completos al paginar. El diseño de escritorio conserva el ajuste a pantalla.
+
 #### Scenario: La impresión ocurre durante carga o error
 
 - **WHEN** el reporte aún carga, está denegado o presenta error

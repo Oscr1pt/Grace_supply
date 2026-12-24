@@ -698,24 +698,51 @@ main:has(.sales-page-root) > div {
 }
 
 @media print {
+  @page grace-report {
+    size: A4 portrait;
+    margin: 14mm 13mm 16mm;
+  }
+
+  .business-report-print-root {
+    page: grace-report;
+  }
+
   .report-category-pagination {
     display: none !important;
   }
 
+  .reports-screen-content > header {
+    margin-bottom: 5mm;
+    padding-bottom: 4mm;
+    break-inside: avoid;
+    break-after: avoid;
+  }
+
+  .reports-screen-content .report-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3mm;
+    margin-bottom: 6mm;
+  }
+
   .reports-screen-content .report-metric-header {
-    padding: 0.75rem 1.5rem 0.5rem;
+    padding: 3mm 4mm 1mm;
   }
 
   .reports-screen-content .report-metric-content {
-    padding: 0.5rem 1.5rem 1.5rem;
+    padding: 1mm 4mm 3mm;
   }
 
   .reports-screen-content .report-chart-header {
-    padding: 1.5rem 1.5rem 0.5rem;
+    padding: 4mm 4mm 1mm;
   }
 
   .reports-screen-content .report-chart-content {
-    padding: 0.5rem 1.5rem 1.5rem;
+    padding: 1mm 4mm 4mm;
+  }
+
+  .reports-screen-content .reports-chart-grid {
+    display: block;
+    overflow: visible;
   }
 
   .reports-no-scroll-root,
@@ -726,31 +753,47 @@ main:has(.sales-page-root) > div {
     overflow: visible !important;
   }
 
-  .reports-no-scroll-root .report-print-chart-card {
+  .reports-screen-content .report-print-chart-card {
     display: block;
     overflow: visible !important;
+    margin-bottom: 5mm;
+  }
+
+  .reports-screen-content
+    :is(.report-metric-card, .report-print-chart-card, .report-summary-section),
+  .reports-print-category-details tr {
+    break-inside: avoid;
   }
 
   .reports-no-scroll-root .report-chart-container {
-    height: 260px !important;
+    height: 220px !important;
+    padding-inline: 1mm 3mm;
+  }
+
+  .business-report-print-root .recharts-surface {
+    overflow: visible;
   }
 
   .reports-print-category-details {
     display: block !important;
-    margin-top: 1rem;
-    break-before: page;
+    margin-block: 5mm;
     color: #111;
+  }
+
+  .reports-print-category-details h2 {
+    break-after: avoid;
   }
 
   .reports-print-category-details table {
     width: 100%;
     border-collapse: collapse;
+    font-size: 0.8rem;
   }
 
   .reports-print-category-details th,
   .reports-print-category-details td {
     border-bottom: 1px solid #ccc;
-    padding: 0.35rem 0.5rem;
+    padding: 0.3rem 0.5rem;
     text-align: left;
   }
 
@@ -796,7 +839,7 @@ main:has(.sales-page-root) > div {
   }
 
   .business-report-print-root .recharts-responsive-container {
-    min-height: 260px;
+    min-height: 220px;
   }
 
   .business-report-print-root [data-testid="report-metric-value"] {

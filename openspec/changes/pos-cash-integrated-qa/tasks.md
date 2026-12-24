@@ -12,7 +12,7 @@
 
 ## 3. Real local integrated QA
 
-- [ ] 3.1 Verify local Auth/PostgREST/PostgreSQL/Edge endpoints and user/permission fixtures without contacting Cloud.
+- [x] 3.1 Verify local Auth/PostgREST/PostgreSQL/Edge endpoints and user/permission fixtures without contacting Cloud.
 - [x] 3.2 Run real Auth/PostgREST settings toggle test with active admin and employee denial.
 - [x] 3.3 Run POS real-backend tests for cash, credit, combined allocations, and server-rejected incomplete/closed-session operations.
 - [x] 3.4 Run cash open, manual movement, close with zero difference, close with difference and required reason, and duplicate/concurrency checks where supported.
@@ -22,3 +22,4 @@
 
 - [x] 4.1 Run focused unit/SQL/Playwright suites, TypeScript, ESLint, Prettier check, build, OpenSpec strict, and `git diff --check`.
 - [x] 4.2 Record exact local evidence, manual QA steps, remaining physical/manual checks, and confirm no Cloud operations.
+- [x] 4.3 Registrar la aprobación manual del POS y cuadres, confirmar la regresión de Gastos y revisar los PDF de Reportes en semana, mes y año antes de preparar la publicación.

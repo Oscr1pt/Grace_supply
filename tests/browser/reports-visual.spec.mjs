@@ -26,6 +26,70 @@ async function loadReportsPreview(page) {
   await expect(page.getByTestId("synthetic-preview-notice")).toBeVisible();
 }
 
+for (const [period, empty] of [
+  ["week", true],
+  ["month", false],
+  ["year", false],
+]) {
+  test(`prints A4 report: ${period} ${empty ? "empty" : "with activity"}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 794, height: 1123 });
+    await loadReportsPreview(page);
+    await page.getByLabel("Tipo de período").selectOption(period);
+    if (empty) await page.getByRole("button", { name: "Preview: vacío" }).click();
+    await page.emulateMedia({ media: "print" });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await expect(page.getByTestId("reports-interactive-controls")).toBeHidden();
+    await expect(page.locator(".report-metric-card")).toHaveCount(4);
+    await expect(page.locator(".report-print-chart-card")).toHaveCount(2);
+    for (const card of await page.locator(".report-metric-card, .report-print-chart-card").all()) {
+      await expect(card).toHaveCSS("break-inside", "avoid");
+      await expect(card).toBeVisible();
+    }
+    const spaces = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll(".report-metric-card")].map((element) =>
+        element.getBoundingClientRect(),
+      );
+      const charts = [...document.querySelectorAll(".report-print-chart-card")].map((element) =>
+        element.getBoundingClientRect(),
+      );
+      return {
+        across: cards[1].left - cards[0].right,
+        down: cards[2].top - cards[0].bottom,
+        beforeCharts: charts[0].top - cards[2].bottom,
+        betweenCharts: charts[1].top - charts[0].bottom,
+        maxChartHeight: Math.max(...charts.map(({ height }) => height)),
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    expect(spaces.across).toBeGreaterThan(10);
+    expect(spaces.down).toBeGreaterThan(10);
+    expect(spaces.beforeCharts).toBeGreaterThan(20);
+    expect(spaces.betweenCharts).toBeGreaterThan(16);
+    expect(spaces.maxChartHeight).toBeLessThan(900);
+    expect(spaces.overflow).toBe(false);
+    await expect(page.locator(".reports-print-category-details tbody tr")).toHaveCount(
+      empty ? 0 : 16,
+    );
+    await page.screenshot({ path: testInfo.outputPath("print-preview.png"), fullPage: true });
+    const pdf = await page.pdf({
+      path: testInfo.outputPath("report.pdf"),
+      format: "A4",
+      preferCSSPageSize: true,
+      printBackground: true,
+    });
+    const source = pdf.toString("latin1");
+    const pages = [...source.matchAll(/\/Type\s*\/Page\b/g)].length;
+    expect(pages).toBeGreaterThan(0);
+    expect(pages).toBeLessThanOrEqual(3);
+    const size = source.match(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/);
+    expect(size).not.toBeNull();
+    expect(Math.abs(Number(size[1]) - 595.28)).toBeLessThan(2);
+    expect(Math.abs(Number(size[2]) - 841.89)).toBeLessThan(2);
+  });
+}
+
 test("renders synthetic report, responsive charts, and matching print view", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await loadReportsPreview(page);
@@ -99,21 +163,21 @@ test("renders synthetic report, responsive charts, and matching print view", asy
   await expect(
     page.getByTestId("report-expense-categories-chart").locator(".recharts-bar-rectangle"),
   ).toHaveCount(5);
-  const dimensions = await page.evaluate(() => ({
-    viewport: document.documentElement.clientWidth,
-    document: document.documentElement.scrollWidth,
-    tallestSalesBar: Math.max(
-      ...[
-        ...document.querySelectorAll(
-          '[data-testid="report-sales-expenses-chart"] .recharts-bar-rectangle',
-        ),
-      ]
-        .slice(0, 12)
-        .map((bar) => bar.getBoundingClientRect().height),
-    ),
-  }));
+  const readDimensions = () =>
+    page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      tallestSalesBar: Math.max(
+        ...[
+          ...document.querySelectorAll(
+            '[data-testid="report-sales-expenses-chart"] .recharts-bar-rectangle path',
+          ),
+        ].map((bar) => bar.getBoundingClientRect().height),
+      ),
+    }));
+  await expect.poll(async () => (await readDimensions()).tallestSalesBar).toBeGreaterThan(0);
+  const dimensions = await readDimensions();
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport);
-  expect(dimensions.tallestSalesBar).toBeGreaterThan(0);
 
   await page.evaluate(() => {
     window.__printCount = 0;
