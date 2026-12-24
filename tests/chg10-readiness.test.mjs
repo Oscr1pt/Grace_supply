@@ -74,6 +74,7 @@ test("installable migrations match the reviewed base and approved policy sequenc
     "20261223120005",
     "20261223130000",
     "20261224130000",
+    "20261224140000",
   ]);
 });
 
