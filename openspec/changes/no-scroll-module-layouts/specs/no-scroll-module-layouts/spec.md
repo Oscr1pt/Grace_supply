@@ -39,6 +39,12 @@ Inventario SHALL filtrar el catálogo completo antes de paginar y SHALL dar acce
 - **WHEN** cambia el filtro o el tamaño disponible de catálogo
 - **THEN** el paginador mantiene un índice válido y muestra el total y el intervalo visibles.
 
+#### Scenario: Aprovechar el alto disponible en Inventario
+
+- **WHEN** cambia el espacio útil de la tabla por el tamaño de la ventana o el zoom del navegador
+- **THEN** Inventario muestra el máximo de filas completas que caben, mantiene visible la paginación y conserva el acceso al producto de referencia.
+- **AND** la tabla ajusta su altura al contenido y el paginador queda inmediatamente debajo, incluso en la última página.
+
 ### Requirement: Data-fit responsivo de módulos
 
 Ajustes, Reportes e Inventario SHALL evitar overflow horizontal y scroll general a 1280×720, 1366×768, 1440×900 y 1920×1080; el contenido largo se pagina o abre en diálogos existentes.

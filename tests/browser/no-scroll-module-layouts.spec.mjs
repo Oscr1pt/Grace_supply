@@ -108,7 +108,7 @@ function reportFor(periodType, anchorDate) {
 
 async function signInSyntheticAdmin(
   page,
-  { inventoryProfile = profile, inventoryMode, save } = {},
+  { inventoryProfile = profile, inventoryMode, save, sale } = {},
 ) {
   const tokenNow = Math.floor(Date.now() / 1000);
   const accessToken = `${base64Url({ alg: "HS256", typ: "JWT" })}.${base64Url({
@@ -156,6 +156,18 @@ async function signInSyntheticAdmin(
       data = reportFor(body.p_period_type, body.p_anchor_date);
     } else if (table === "save_sales_tax_v1" && save) {
       data = save(route.request().postDataJSON().p_request);
+    } else if (table === "search_sales_history" && sale) {
+      data = { records: [sale], total_count: 1 };
+    } else if (table === "sale_lines" && sale) {
+      data = [
+        {
+          name: inventory[0].name,
+          sku: inventory[0].sku,
+          item_id: inventory[0].id,
+          quantity: 1,
+          unit_price: 100,
+        },
+      ];
     } else if (url.pathname.includes("/rpc/")) {
       data = { records: [], total_count: 0 };
     }
@@ -266,7 +278,77 @@ async function expectNoDocumentOverflow(page, width, height, routeName) {
   return measurements;
 }
 
-test("settings, reports, and inventory fit the approved desktop viewports", async ({ page }) => {
+async function expectCompleteInventoryPage(page, { full = true } = {}) {
+  const table = page.locator(".inventory-table-wrap");
+  const rows = table.locator(".inventory-product-row");
+  await expect(rows.first()).toBeVisible();
+  const pager = page.getByRole("navigation", { name: "Paginación del inventario" });
+  await expect(pager).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () =>
+      table.evaluate((wrap) => {
+        const last = wrap
+          .querySelector(".inventory-product-row:last-child")
+          ?.getBoundingClientRect();
+        const footer = wrap.nextElementSibling?.getBoundingClientRect();
+        const module = wrap.parentElement?.getBoundingClientRect();
+        if (!last || !footer || !module) return false;
+        const bottom = wrap.getBoundingClientRect().bottom;
+        const tableInset = bottom - last.bottom;
+        const footerGap = footer.top - bottom;
+        const remaining = module.bottom - footer.bottom;
+        return {
+          compactTable: tableInset >= 0 && tableInset <= 2,
+          adjacentFooter: footerGap >= 0 && footerGap <= 12,
+          fits: remaining >= 0,
+          roomForAnotherRow: remaining >= last.height,
+        };
+      }),
+    )
+    .toMatchObject({
+      compactTable: true,
+      adjacentFooter: true,
+      fits: true,
+      ...(full ? { roomForAnotherRow: false } : {}),
+    });
+  return rows.count();
+}
+
+test("inventory recomputes complete rows without losing the active catalog position", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signInSyntheticAdmin(page);
+  await page.goto("/inventory");
+  const compact = await expectCompleteInventoryPage(page);
+  await page.getByRole("button", { name: "Página siguiente" }).click();
+  const anchor = await page.locator(".inventory-product-row td:first-child").first().innerText();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const expanded = await expectCompleteInventoryPage(page);
+  expect(expanded).toBeGreaterThan(compact);
+  await expect(page.getByText(anchor, { exact: true })).toBeVisible();
+  await page.locator(".inventory-table-wrap table").evaluate((table) => {
+    table.style.zoom = "1.25";
+  });
+  const zoomed = await expectCompleteInventoryPage(page);
+  expect(zoomed).toBeLessThan(expanded);
+  await expect(page.getByText(anchor, { exact: true })).toBeVisible();
+  await expectNoDocumentOverflow(page, 1920, 1080, "Inventario con zoom de contenido");
+  await page.locator(".inventory-table-wrap table").evaluate((table) => {
+    table.style.removeProperty("zoom");
+  });
+  await expect(page.locator(".inventory-product-row")).toHaveCount(expanded);
+  await expectCompleteInventoryPage(page);
+  const next = page.getByRole("button", { name: "Página siguiente" });
+  for (let pageIndex = 1; pageIndex < Math.ceil(inventory.length / expanded); pageIndex += 1) {
+    await next.click();
+  }
+  await expect(next).toBeDisabled();
+  const lastPage = await expectCompleteInventoryPage(page, { full: false });
+  expect(lastPage).toBe(inventory.length % expanded);
+  expect(lastPage).toBeLessThan(expanded);
+});
+test("settings and reports fit the approved desktop viewports", async ({ page }) => {
   test.setTimeout(90_000);
   await signInSyntheticAdmin(page);
   const layouts = [];
@@ -330,25 +412,75 @@ test("settings, reports, and inventory fit the approved desktop viewports", asyn
     await page.screenshot({
       path: `test-results/no-scroll-reports-${viewport.width}x${viewport.height}.png`,
     });
+  }
 
-    await page.goto("/inventory");
+  expect(layouts).toHaveLength(16);
+});
+
+test("inventory uses complete rows in all approved desktop viewports", async ({ page }) => {
+  test.setTimeout(60_000);
+  await signInSyntheticAdmin(page);
+  await page.goto("/inventory");
+  const inventoryLayouts = [];
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.getByRole("textbox", { name: "Buscar en el catálogo" }).clear();
     await expect(page.getByRole("heading", { name: "Inventario de Productos" })).toBeVisible();
-    await expect(page.locator(".inventory-table-wrap tbody tr")).toHaveCount(6);
-    layouts.push({
+    const rowCount = await expectCompleteInventoryPage(page);
+    const skus = page.locator(".inventory-product-row td:first-child");
+    const firstPage = await skus.allTextContents();
+    inventoryLayouts.push({
       module: "Inventario",
+      rows: rowCount,
       ...(await expectNoDocumentOverflow(page, viewport.width, viewport.height, "Inventario")),
     });
+    await page.screenshot({
+      path: "test-results/no-scroll-inventory-" + viewport.width + "x" + viewport.height + ".png",
+    });
     await page.getByRole("button", { name: "Página siguiente" }).click();
-    await expect(page.locator(".inventory-table-wrap tbody tr")).toHaveCount(6);
-    await expect(page.locator(".inventory-pagination")).toContainText("2 / 5");
+    await expect(skus.first()).not.toHaveText(firstPage[0]);
+    await expect(page.locator(".inventory-pagination")).toContainText(
+      "2 / " + Math.ceil(inventory.length / rowCount),
+    );
+    expect((await skus.allTextContents()).some((sku) => firstPage.includes(sku))).toBe(false);
     await page.getByRole("textbox", { name: "Buscar en el catálogo" }).fill("LAY-023");
     await expect(page.locator(".inventory-table-wrap tbody tr")).toHaveCount(1);
     await expect(page.locator(".inventory-pagination")).toContainText("1 / 1");
     await expect(page.getByText("Producto de prueba 23")).toBeVisible();
-    await page.screenshot({
-      path: `test-results/no-scroll-inventory-${viewport.width}x${viewport.height}.png`,
-    });
   }
+  expect(inventoryLayouts.at(-1).rows).toBeGreaterThan(inventoryLayouts[0].rows);
+  console.log("Inventario data-fit", JSON.stringify(inventoryLayouts));
+});
 
-  expect(layouts).toHaveLength(20);
+test("sale receipts open with 80 mm thermal paper and allow selecting A4", async ({ page }) => {
+  await signInSyntheticAdmin(page, {
+    sale: {
+      id: "a2000000-0000-4000-8000-000000000501",
+      receipt_no: "QA-REC-80",
+      client_name_snapshot: "Consumidor final",
+      piece_count: 1,
+      subtotal: 100,
+      tax: 0,
+      total: 100,
+      payment_type: "contado",
+      created_at: new Date().toISOString(),
+    },
+  });
+  await page.goto("/sales");
+  await page.getByRole("button", { name: "Historial" }).click();
+  const openReceipt = page.getByRole("button", { name: "Ver recibo QA-REC-80" });
+  const dialog = page.getByRole("dialog");
+  const paper = dialog.getByLabel("Papel");
+  await openReceipt.click();
+  await expect(paper).toHaveValue("thermal");
+  await paper.selectOption("a4");
+  await expect(paper).toHaveValue("a4");
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await openReceipt.click();
+  await expect(paper).toHaveValue("thermal");
 });

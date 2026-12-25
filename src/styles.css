@@ -607,7 +607,36 @@ main:has(.sales-page-root) > div {
 
   .inventory-table-wrap {
     min-height: 0;
-    flex: 1;
+    flex: 0 1 auto;
+  }
+
+  .inventory-product-row {
+    border-bottom: 0;
+  }
+
+  .inventory-product-row:not(:last-child) > td {
+    box-shadow: inset 0 -1px color-mix(in oklab, var(--border) 60%, transparent);
+  }
+
+  .inventory-product-row > td {
+    padding-block: 0.71875rem;
+  }
+
+  .inventory-name {
+    max-width: 24rem;
+  }
+
+  .inventory-sku,
+  .inventory-product-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .inventory-product-text {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .inventory-pagination {

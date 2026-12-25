@@ -1581,6 +1581,7 @@ function SalesPage() {
       </div>
 
       <ReceiptDialog
+        key={viewing?.id}
         sale={viewing}
         loading={receiptLoading}
         error={receiptError}
@@ -1707,7 +1708,7 @@ function ReceiptDialog({
   const [settings] = useSettings();
   const { data: clients } = useSupabaseView("sales_client_lookup");
   const receiptRef = useRef<HTMLDivElement>(null);
-  const [paper, setPaper] = useState<ReceiptPaper>("a4");
+  const [paper, setPaper] = useState<ReceiptPaper>("thermal");
   const [printError, setPrintError] = useState(false);
   const [printing, setPrinting] = useState(false);
 

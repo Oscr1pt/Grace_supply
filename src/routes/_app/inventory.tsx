@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Children, cloneElement, isValidElement, useId, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import { useSupabaseTable, uid, fmtMoney } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
 import type { InventoryItem } from "@/lib/types";
@@ -95,7 +95,7 @@ const emptyForm: InventoryForm = {
   taxClassification: "pendiente",
 };
 
-const INVENTORY_PAGE_SIZE = 6;
+const DEFAULT_INVENTORY_PAGE_SIZE = 6;
 
 function genSku() {
   return "GS-" + Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -128,7 +128,10 @@ function InventoryPage() {
     >
   >({});
   const [q, setQ] = useState("");
-  const [catalogPage, setCatalogPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_INVENTORY_PAGE_SIZE);
+  const [catalogOffset, setCatalogOffset] = useState(0);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const paginationRef = useRef<HTMLElement>(null);
   const [barcodeItem, setBarcodeItem] = useState<InventoryItem | null>(null);
   const [savingLabelSettings, setSavingLabelSettings] = useState(false);
   const [pending, setPending] = useState(false);
@@ -438,12 +441,57 @@ function InventoryPage() {
 
   const normalizedQuery = normalizeCatalogValue(q);
   const filtered = items.filter((i) => getCatalogSearchText(i).includes(normalizedQuery));
-  const pageCount = Math.max(1, Math.ceil(filtered.length / INVENTORY_PAGE_SIZE));
-  const currentPage = Math.min(catalogPage, pageCount);
-  const visibleItems = filtered.slice(
-    (currentPage - 1) * INVENTORY_PAGE_SIZE,
-    currentPage * INVENTORY_PAGE_SIZE,
-  );
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(Math.floor(catalogOffset / pageSize) + 1, pageCount);
+  const firstIndex = (currentPage - 1) * pageSize;
+  const visibleItems = filtered.slice(firstIndex, firstIndex + pageSize);
+  const firstItemId = visibleItems[0]?.id;
+  const hasPagination = !loading && !loadError && filtered.length > 0;
+
+  useEffect(() => {
+    const wrap = tableWrapRef.current;
+    const root = wrap?.parentElement;
+    const footer = paginationRef.current;
+    const header = wrap?.querySelector("thead");
+    const row = wrap?.querySelector(".inventory-product-row");
+    if (!wrap || !root || !footer || !header || !row) return;
+
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const measure = () => {
+      if (!desktop.matches) {
+        setPageSize(DEFAULT_INVENTORY_PAGE_SIZE);
+        return;
+      }
+      const rowHeight = row.getBoundingClientRect().height;
+      if (rowHeight <= 0) return;
+      const wrapBounds = wrap.getBoundingClientRect();
+      const footerBounds = footer.getBoundingClientRect();
+      const gutter = footerBounds.top - wrapBounds.bottom;
+      const bottomInset =
+        (wrap.offsetHeight - wrap.clientHeight - wrap.clientTop) *
+        (wrapBounds.height / Math.max(1, wrap.offsetHeight));
+      // The module supplies the budget even when the table shrinks on a short page.
+      const available =
+        root.getBoundingClientRect().bottom -
+        footerBounds.height -
+        gutter -
+        bottomInset -
+        header.getBoundingClientRect().bottom;
+      setPageSize(Math.max(1, Math.floor((available + 0.25) / rowHeight)));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    observer.observe(wrap);
+    observer.observe(footer);
+    observer.observe(header);
+    observer.observe(row);
+    desktop.addEventListener("change", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      desktop.removeEventListener("change", measure);
+    };
+  }, [firstItemId, hasPagination]);
 
   return (
     <div className="module-no-scroll-root inventory-page-root" data-testid="inventory-page">
@@ -754,7 +802,7 @@ function InventoryPage() {
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
-            setCatalogPage(1);
+            setCatalogOffset(0);
           }}
           className="pl-9"
         />
@@ -779,7 +827,10 @@ function InventoryPage() {
           {q.trim() ? " encontrados" : " en el catálogo"}
         </p>
       )}
-      <div className="inventory-table-wrap overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
+      <div
+        ref={tableWrapRef}
+        className="inventory-table-wrap overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
+      >
         <table className="w-full min-w-[760px] text-sm" aria-label="Productos del inventario">
           <thead className="bg-muted/60 text-xs uppercase tracking-wider text-muted-foreground font-semibold">
             <tr>
@@ -819,33 +870,47 @@ function InventoryPage() {
               </tr>
             ) : (
               visibleItems.map((i) => {
+                const details =
+                  [i.brand, i.presentation, i.unit].filter(Boolean).join(" · ") ||
+                  "Sin detalles adicionales";
                 return (
-                  <tr key={i.id} className="hover:bg-muted/30 transition-colors">
+                  <tr
+                    key={i.id}
+                    className="inventory-product-row hover:bg-muted/30 transition-colors"
+                  >
                     <td
-                      className="max-w-40 break-all px-4 py-3.5 font-mono text-xs font-semibold text-muted-foreground"
+                      className="inventory-sku max-w-40 break-all px-4 py-3.5 font-mono text-xs font-semibold text-muted-foreground"
                       title={i.sku}
                     >
                       {i.sku}
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="inventory-name px-4 py-3.5">
                       <div
                         className={`flex items-center gap-2 break-words font-medium ${i.isActive ? "text-foreground" : "text-muted-foreground"}`}
                       >
-                        <Package className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span title={i.name}>{i.name}</span>
+                        <Package className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="inventory-product-text" title={i.name}>
+                          {i.name}
+                        </span>
                         <span
                           className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${i.isActive ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground"}`}
                         >
                           {i.isActive ? "Activo" : "Inactivo"}
                         </span>
                       </div>
-                      <div className="text-xs text-[#D4AF37] font-medium mt-0.5">{i.category}</div>
+                      <div
+                        className="inventory-product-text text-xs text-[#D4AF37] font-medium mt-0.5"
+                        title={i.category}
+                      >
+                        {i.category}
+                      </div>
                     </td>
                     <td className="max-w-xs break-words px-4 py-3.5 text-xs text-muted-foreground">
-                      {[i.brand, i.presentation, i.unit].filter(Boolean).join(" · ") ||
-                        "Sin detalles adicionales"}
+                      <span className="inventory-product-text" title={details}>
+                        {details}
+                      </span>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-semibold text-foreground">
+                    <td className="px-4 py-3.5 text-right font-mono font-semibold text-foreground whitespace-nowrap">
                       {fmtMoney(i.price, settings.currency)}
                     </td>
                     <td className="px-4 py-3.5 text-right">
@@ -912,11 +977,14 @@ function InventoryPage() {
         </table>
       </div>
 
-      {!loading && !loadError && filtered.length > 0 && (
-        <nav className="inventory-pagination" aria-label="Paginación del inventario">
+      {hasPagination && (
+        <nav
+          ref={paginationRef}
+          className="inventory-pagination"
+          aria-label="Paginación del inventario"
+        >
           <span className="text-xs text-muted-foreground" aria-live="polite">
-            Mostrando {(currentPage - 1) * INVENTORY_PAGE_SIZE + 1}–
-            {Math.min(currentPage * INVENTORY_PAGE_SIZE, filtered.length)} de {filtered.length}
+            Mostrando {firstIndex + 1}–{firstIndex + visibleItems.length} de {filtered.length}
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -924,7 +992,7 @@ function InventoryPage() {
               variant="outline"
               size="sm"
               aria-label="Página anterior"
-              onClick={() => setCatalogPage((page) => Math.max(1, page - 1))}
+              onClick={() => setCatalogOffset(Math.max(0, firstIndex - pageSize))}
               disabled={currentPage <= 1}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -937,7 +1005,7 @@ function InventoryPage() {
               variant="outline"
               size="sm"
               aria-label="Página siguiente"
-              onClick={() => setCatalogPage((page) => Math.min(pageCount, page + 1))}
+              onClick={() => setCatalogOffset(firstIndex + pageSize)}
               disabled={currentPage >= pageCount}
             >
               <ChevronRight className="h-4 w-4" />
