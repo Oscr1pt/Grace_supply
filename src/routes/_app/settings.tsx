@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSettings } from "@/lib/settings";
-import type { Settings } from "@/lib/types";
+import { defaultSettings, useSettings } from "@/lib/settings";
+import type { SalesCustomerMode, Settings } from "@/lib/types";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LabelSizeControls } from "@/components/BarcodeLabel";
+import { Barcode } from "@/components/Barcode";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,70 +20,126 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
+import { Printer } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { loadCashControlStatus } from "@/lib/cashControl";
+import { readReceiptPaper, saveReceiptPaper } from "@/lib/receiptPaperPreference";
+import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
+import { printBarcodeLabel } from "@/lib/barcodePrint";
 import { validateBusinessSettings } from "@/lib/settings-validation.js";
 import { userPersistenceMessage } from "@/lib/persistence.js";
 import { clearSettingsCache } from "@/lib/settings-cache.js";
 
 export const Route = createFileRoute("/_app/settings")({ component: SettingsPage });
 
-type SettingsForm = Omit<Settings, "taxRate">;
-type FormErrors = Partial<Record<keyof SettingsForm | "taxRate", string>>;
-
-function toForm(settings: Settings): SettingsForm {
-  const { taxRate: _taxRate, ...editable } = settings;
-  return editable;
-}
+type BusinessDraft = Pick<
+  Settings,
+  "businessName" | "businessAddress" | "businessPhone" | "taxCalculationEnabled"
+>;
+type FormErrors = Partial<Record<keyof BusinessDraft | "taxRate", string>>;
+declare const __GRACE_BUILD_VERSION__: string | null;
+const sections = [
+  ["business", "Negocio"],
+  ["sales", "Ventas y caja"],
+  ["print", "Impresión"],
+  ["system", "Sistema"],
+] as const;
+const goldButton = "bg-gold text-gold-foreground hover:bg-gold/90 font-semibold border-0";
 
 function SettingsPage() {
-  const [activeSection, setActiveSection] = useState<"business" | "labels" | "cache">("business");
+  const [activeSection, setActiveSection] = useState<(typeof sections)[number][0]>("business");
   const [settings, setSettings, readStatus] = useSettings();
-  const [form, setForm] = useState<SettingsForm>(() => toForm(settings));
+  const [draft, setDraft] = useState<Partial<BusinessDraft>>({});
   const [errors, setErrors] = useState<FormErrors>({});
-  const [businessState, setBusinessState] = useState<"saved" | "dirty" | "saving" | "failed">(
-    "saved",
+  const [businessState, setBusinessState] = useState<"idle" | "saved" | "saving" | "failed">(
+    "idle",
   );
   const [savingLabels, setSavingLabels] = useState(false);
   const [savingCashControl, setSavingCashControl] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const dirty = useRef(false);
+  const [customerDraft, setCustomerDraft] = useState<SalesCustomerMode | null>(null);
+  const [customerStatus, setCustomerStatus] = useState<"idle" | "saving" | "saved" | "failed">(
+    "idle",
+  );
+  const [cashChange, setCashChange] = useState<boolean | null>(null);
+  const [cashOpen, setCashOpen] = useState<boolean | null>(null);
+  const [cashReadError, setCashReadError] = useState(false);
+  const [cashRevision, setCashRevision] = useState(0);
+  const [receiptPaper, setReceiptPaper] = useState<ReceiptPaper>("thermal");
+  const [paperDraft, setPaperDraft] = useState<ReceiptPaper | null>(null);
+  const [paperStatus, setPaperStatus] = useState("");
+  const [printSample, setPrintSample] = useState<"receipt" | "label" | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [labelRevision, setLabelRevision] = useState(0);
+  const [labelPrintReady, setLabelPrintReady] = useState(true);
+  const receiptRef = useRef<HTMLElement>(null);
+  const customerDefault = settings.defaultSalesCustomerMode ?? "occasional";
+  const customerMode = customerDraft ?? customerDefault;
+  const paper = paperDraft ?? receiptPaper;
+  const checkingCash = cashOpen === null && !cashReadError;
 
+  useEffect(() => setReceiptPaper(readReceiptPaper()), []);
   useEffect(() => {
-    if (!dirty.current) setForm(toForm(settings));
-  }, [settings]);
+    if (activeSection !== "sales" || readStatus !== "ready") return;
+    let active = true;
+    setCashOpen(null);
+    setCashReadError(false);
+    void loadCashControlStatus().then(
+      ({ session }) => {
+        if (active) setCashOpen(session?.status === "open");
+      },
+      () => {
+        if (active) setCashReadError(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [activeSection, readStatus, cashRevision, settings.cashControlEnabled]);
+  const form = { ...settings, ...draft };
+  const hasChanges =
+    form.businessName.trim() !== settings.businessName.trim() ||
+    form.businessAddress.trim() !== settings.businessAddress.trim() ||
+    form.businessPhone.trim() !== settings.businessPhone.trim() ||
+    (form.taxCalculationEnabled === true) !== (settings.taxCalculationEnabled === true);
+  const canSave = hasChanges && readStatus === "ready" && businessState !== "saving";
 
-  const editForm = (patch: Partial<SettingsForm>) => {
-    dirty.current = true;
-    setBusinessState("dirty");
-    setForm((current) => ({ ...current, ...patch }));
+  const editForm = (patch: Partial<BusinessDraft>) => {
+    setBusinessState("idle");
+    setDraft((current) => ({ ...current, ...patch }));
     setErrors((current) => {
       const next = { ...current };
-      for (const key of Object.keys(patch) as (keyof SettingsForm)[]) delete next[key];
+      for (const key of Object.keys(patch) as (keyof BusinessDraft)[]) delete next[key];
       return next;
     });
   };
 
   const save = async () => {
-    if (businessState === "saving" || readStatus !== "ready") return;
+    if (!canSave) return;
     const validation = validateBusinessSettings({ ...form, taxRate: 18 });
     setErrors(validation);
-    const firstInvalid = Object.keys(validation)[0] as keyof SettingsForm | undefined;
+    const firstInvalid = Object.keys(validation)[0] as keyof BusinessDraft | undefined;
     if (firstInvalid) {
       document.getElementById(`settings-${firstInvalid}`)?.focus();
-      setBusinessState("dirty");
       return;
     }
 
     setBusinessState("saving");
     try {
-      const confirmed = await setSettings({
+      await setSettings({
         businessName: form.businessName.trim(),
         businessAddress: form.businessAddress.trim(),
         businessPhone: form.businessPhone.trim(),
         taxRate: 18,
         taxCalculationEnabled: form.taxCalculationEnabled === true,
       });
-      dirty.current = false;
-      setForm(toForm(confirmed));
+      setDraft({});
       setBusinessState("saved");
       toast.success("Ajustes del negocio guardados");
     } catch (error) {
@@ -91,32 +148,23 @@ function SettingsPage() {
     }
   };
 
-  const reset = async () => {
-    if (resetting || readStatus !== "ready") return;
-    setResetting(true);
+  const discard = () => {
+    setDraft({});
+    setErrors({});
+    setBusinessState("idle");
+  };
+
+  const saveCustomer = async () => {
+    if (customerMode === customerDefault || readStatus !== "ready" || customerStatus === "saving")
+      return;
+    setCustomerStatus("saving");
     try {
-      const confirmed = await setSettings({
-        businessName: "GRACE SUPPLY",
-        businessAddress: "Santo Domingo, República Dominicana",
-        businessPhone: "+1 (809) 000-0000",
-        taxRate: 18,
-        taxCalculationEnabled: false,
-        currency: "DOP",
-        labelWidthMm: 50,
-        labelHeightMm: 30,
-        labelBarWidth: 2,
-        labelBarHeight: 50,
-        labelShowPrice: true,
-      });
-      dirty.current = false;
-      setForm(toForm(confirmed));
-      setErrors({});
-      setBusinessState("saved");
-      toast.success("Ajustes predeterminados guardados");
+      await setSettings({ defaultSalesCustomerMode: customerMode });
+      setCustomerDraft(null);
+      setCustomerStatus("saved");
     } catch (error) {
+      setCustomerStatus("failed");
       toast.error(userPersistenceMessage(error));
-    } finally {
-      setResetting(false);
     }
   };
 
@@ -136,14 +184,67 @@ function SettingsPage() {
 
   const saveCashControl = async (enabled: boolean) => {
     if (savingCashControl || readStatus !== "ready") return;
+    setBusinessState((current) => (current === "saved" ? "idle" : current));
     setSavingCashControl(true);
     try {
       await setSettings({ cashControlEnabled: enabled });
       toast.success(enabled ? "Control de caja activado" : "Control de caja desactivado");
     } catch (error) {
+      if (!enabled) setCashRevision((revision) => revision + 1);
       toast.error(userPersistenceMessage(error));
     } finally {
       setSavingCashControl(false);
+    }
+  };
+
+  const savePaper = () => {
+    if (paper === receiptPaper) return;
+    try {
+      saveReceiptPaper(paper);
+      setReceiptPaper(paper);
+      setPaperDraft(null);
+      setPaperStatus("Preferencia guardada en este navegador.");
+    } catch {
+      setPaperStatus("No se pudo guardar la preferencia en este navegador.");
+    }
+  };
+
+  const resetLabel = async () => {
+    try {
+      await saveLabelPatch({
+        labelWidthMm: defaultSettings.labelWidthMm,
+        labelHeightMm: defaultSettings.labelHeightMm,
+        labelBarWidth: defaultSettings.labelBarWidth,
+        labelBarHeight: defaultSettings.labelBarHeight,
+      });
+      setLabelRevision((revision) => revision + 1);
+    } catch {
+      /* The settings writer already reported the failure. */
+    }
+  };
+
+  const printExample = async () => {
+    if (!printSample || printing || (printSample === "receipt" && !receiptRef.current)) return;
+    setPrinting(true);
+    try {
+      if (printSample === "receipt" && receiptRef.current) {
+        await printSaleReceipt(receiptRef.current, paper);
+      } else {
+        await printBarcodeLabel({
+          widthMm: settings.labelWidthMm,
+          heightMm: settings.labelHeightMm,
+          barWidth: settings.labelBarWidth,
+          barHeight: settings.labelBarHeight,
+          sku: "MUESTRA-080",
+          business: settings.businessName,
+          product: "Etiqueta de prueba",
+          price: settings.labelShowPrice ? "RD$120.00" : undefined,
+        });
+      }
+    } catch {
+      toast.error("No se pudo iniciar la impresión de prueba.");
+    } finally {
+      setPrinting(false);
     }
   };
 
@@ -162,247 +263,571 @@ function SettingsPage() {
 
   const stateMessage = {
     saved: "Cambios confirmados.",
-    dirty: "Hay cambios pendientes de guardar.",
+    idle: hasChanges ? "Hay cambios pendientes de guardar." : null,
     saving: "Guardando ajustes…",
     failed: "No se guardaron los cambios. Puedes corregirlos o volver a intentarlo.",
   }[businessState];
 
   return (
     <div className="module-no-scroll-root settings-page-root" data-testid="settings-page">
-      <PageHeader title="Ajustes" description="Datos del negocio, impuesto y moneda." />
-
-      <div className="settings-sections" role="tablist" aria-label="Secciones de ajustes">
-        {(
-          [
-            ["business", "Negocio"],
-            ["labels", "Etiquetas"],
-            ["cache", "Caché local"],
-          ] as const
-        ).map(([section, label]) => (
-          <button
-            key={section}
-            type="button"
-            role="tab"
-            id={`settings-tab-${section}`}
-            aria-controls={`settings-panel-${section}`}
-            aria-selected={activeSection === section}
-            tabIndex={activeSection === section ? 0 : -1}
-            className="settings-section-tab"
-            onClick={() => setActiveSection(section)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      <PageHeader
+        title="Ajustes"
+        description="Configuración del negocio, punto de venta e impresión."
+      />
+      <div className="gs-workspace">
+        <nav className="settings-sections" role="tablist" aria-label="Secciones de ajustes">
+          {sections.map(([section, label], index) => (
+            <button
+              key={section}
+              type="button"
+              role="tab"
+              id={"settings-tab-" + section}
+              aria-controls={"settings-panel-" + section}
+              aria-selected={activeSection === section}
+              tabIndex={activeSection === section ? 0 : -1}
+              className="settings-section-tab"
+              onClick={() => setActiveSection(section)}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                event.preventDefault();
+                const next =
+                  sections[
+                    (index + (event.key === "ArrowRight" ? 1 : sections.length - 1)) %
+                      sections.length
+                  ][0];
+                setActiveSection(next);
+                document.getElementById("settings-tab-" + next)?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="gs-stage">
+          <form
+            id="settings-panel-business"
+            role="tabpanel"
+            aria-labelledby="settings-tab-business"
+            tabIndex={0}
+            hidden={activeSection !== "business"}
+            noValidate
+            onSubmit={(event) => {
               event.preventDefault();
-              const sections = ["business", "labels", "cache"] as const;
-              const currentIndex = sections.indexOf(activeSection);
-              const nextIndex =
-                (currentIndex + (event.key === "ArrowRight" ? 1 : sections.length - 1)) %
-                sections.length;
-              setActiveSection(sections[nextIndex]);
-              document.getElementById(`settings-tab-${sections[nextIndex]}`)?.focus();
+              void save();
             }}
+            className="gs-panel gs-shell-card gs-settings-card"
           >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {readStatus !== "ready" && activeSection === "business" && (
-        <p
-          className="mb-4 max-w-xl rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
-          role="status"
-        >
-          {readStatus === "loading"
-            ? "Cargando los ajustes confirmados…"
-            : "No se pudieron leer los ajustes. No guardes valores predeterminados; vuelve a cargar la página para reintentar."}
-        </p>
-      )}
-
-      <form
-        id="settings-panel-business"
-        role="tabpanel"
-        aria-labelledby="settings-tab-business"
-        tabIndex={0}
-        hidden={activeSection !== "business"}
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-        className="rounded-lg border border-border bg-card p-6 max-w-xl space-y-4"
-      >
-        <Field label="Nombre del negocio" id="settings-businessName" error={errors.businessName}>
-          <Input
-            id="settings-businessName"
-            value={form.businessName}
-            maxLength={120}
-            disabled={readStatus !== "ready" || businessState === "saving" || resetting}
-            aria-invalid={Boolean(errors.businessName)}
-            aria-describedby={errors.businessName ? "settings-businessName-error" : undefined}
-            onChange={(e) => editForm({ businessName: e.target.value })}
-          />
-        </Field>
-        <Field label="Dirección" id="settings-businessAddress" error={errors.businessAddress}>
-          <Input
-            id="settings-businessAddress"
-            value={form.businessAddress}
-            maxLength={240}
-            disabled={readStatus !== "ready" || businessState === "saving" || resetting}
-            aria-invalid={Boolean(errors.businessAddress)}
-            aria-describedby={errors.businessAddress ? "settings-businessAddress-error" : undefined}
-            onChange={(e) => editForm({ businessAddress: e.target.value })}
-          />
-        </Field>
-        <Field
-          label="Teléfono de contacto"
-          id="settings-businessPhone"
-          error={errors.businessPhone}
-        >
-          <Input
-            id="settings-businessPhone"
-            type="tel"
-            autoComplete="tel"
-            value={form.businessPhone}
-            maxLength={30}
-            disabled={readStatus !== "ready" || businessState === "saving" || resetting}
-            aria-invalid={Boolean(errors.businessPhone)}
-            aria-describedby={errors.businessPhone ? "settings-businessPhone-error" : undefined}
-            onChange={(e) => editForm({ businessPhone: e.target.value })}
-          />
-        </Field>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="Código de moneda" id="settings-currency">
-            <Input id="settings-currency" value="DOP" readOnly />
-          </Field>
-        </div>
-        <label className="flex items-center gap-2 text-sm" htmlFor="settings-tax-enabled">
-          <input
-            id="settings-tax-enabled"
-            type="checkbox"
-            checked={form.taxCalculationEnabled === true}
-            disabled={readStatus !== "ready" || businessState === "saving" || resetting}
-            onChange={(event) => editForm({ taxCalculationEnabled: event.target.checked })}
-          />
-          Aplicar ITBIS
-        </label>
-
-        <div className="space-y-1 border-t border-border pt-4">
-          <label
-            className="flex items-start gap-2 text-sm font-medium"
-            htmlFor="settings-cash-control"
-          >
-            <input
-              id="settings-cash-control"
-              type="checkbox"
-              checked={settings.cashControlEnabled === true}
-              disabled={readStatus !== "ready" || savingCashControl || businessState === "saving"}
-              onChange={(event) => void saveCashControl(event.target.checked)}
+            <CardHead
+              title="Datos del negocio"
+              description="Información que aparece en los recibos y reportes."
             />
-            Control de caja diaria
-          </label>
-          <p className="pl-6 text-xs text-muted-foreground">
-            Desactivado por defecto. Al activarlo, las nuevas ventas y los abonos requieren una caja
-            abierta.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 pt-2">
-          <Button
-            type="submit"
-            disabled={readStatus !== "ready" || businessState === "saving" || resetting}
-            aria-busy={businessState === "saving"}
-            className="bg-[#D4AF37] text-black hover:bg-[#E5C158] font-semibold border-0"
+            {readStatus !== "ready" && (
+              <p className="gs-muted" role="status">
+                {readStatus === "loading"
+                  ? "Cargando los ajustes confirmados…"
+                  : "No se pudieron leer los ajustes. No guardes valores predeterminados; vuelve a cargar la página para reintentar."}
+              </p>
+            )}
+            <div className="gs-grid-2">
+              <Field
+                label="Nombre del negocio"
+                id="settings-businessName"
+                error={errors.businessName}
+              >
+                <Input
+                  id="settings-businessName"
+                  value={form.businessName}
+                  maxLength={120}
+                  disabled={readStatus !== "ready" || businessState === "saving"}
+                  aria-invalid={Boolean(errors.businessName)}
+                  aria-describedby={errors.businessName ? "settings-businessName-error" : undefined}
+                  onChange={(e) => editForm({ businessName: e.target.value })}
+                />
+              </Field>
+              <Field label="Dirección" id="settings-businessAddress" error={errors.businessAddress}>
+                <Input
+                  id="settings-businessAddress"
+                  value={form.businessAddress}
+                  maxLength={240}
+                  disabled={readStatus !== "ready" || businessState === "saving"}
+                  aria-invalid={Boolean(errors.businessAddress)}
+                  aria-describedby={
+                    errors.businessAddress ? "settings-businessAddress-error" : undefined
+                  }
+                  onChange={(e) => editForm({ businessAddress: e.target.value })}
+                />
+              </Field>
+              <Field
+                label="Teléfono de contacto"
+                id="settings-businessPhone"
+                error={errors.businessPhone}
+              >
+                <Input
+                  id="settings-businessPhone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={form.businessPhone}
+                  maxLength={30}
+                  disabled={readStatus !== "ready" || businessState === "saving"}
+                  aria-invalid={Boolean(errors.businessPhone)}
+                  aria-describedby={
+                    errors.businessPhone ? "settings-businessPhone-error" : undefined
+                  }
+                  onChange={(e) => editForm({ businessPhone: e.target.value })}
+                />
+              </Field>
+              <Field label="Código de moneda" id="settings-currency">
+                <Input id="settings-currency" value={settings.currency} readOnly />
+              </Field>
+            </div>
+            <div className="gs-divider" />
+            <label className="gs-check-row" htmlFor="settings-tax-enabled">
+              <input
+                id="settings-tax-enabled"
+                type="checkbox"
+                checked={form.taxCalculationEnabled === true}
+                disabled={readStatus !== "ready" || businessState === "saving"}
+                onChange={(event) => editForm({ taxCalculationEnabled: event.target.checked })}
+              />
+              Aplicar ITBIS
+            </label>
+            <div className="gs-actionbar">
+              <Button
+                type="submit"
+                disabled={!canSave}
+                aria-busy={businessState === "saving"}
+                className={goldButton}
+              >
+                {businessState === "saving" ? "Guardando…" : "Guardar ajustes"}
+              </Button>
+              <Button type="button" variant="outline" disabled={!canSave} onClick={discard}>
+                Descartar cambios
+              </Button>
+              <span role="status" aria-live="polite">
+                {stateMessage}
+              </span>
+            </div>
+          </form>
+          <section
+            id="settings-panel-sales"
+            role="tabpanel"
+            aria-labelledby="settings-tab-sales"
+            tabIndex={0}
+            hidden={activeSection !== "sales"}
+            className="gs-panel gs-shell-card gs-settings-card"
           >
-            {businessState === "saving" ? "Guardando…" : "Guardar ajustes"}
-          </Button>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
+            <CardHead title="Punto de venta" description="Preferencias para las nuevas ventas." />
+            <form
+              className="gs-settings-card"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveCustomer();
+              }}
+            >
+              <fieldset
+                className="gs-field"
+                disabled={readStatus !== "ready" || customerStatus === "saving"}
+              >
+                <legend className="mb-2 text-sm font-medium">Tipo de cliente predeterminado</legend>
+                <div className="gs-choice-group">
+                  {(["occasional", "registered"] as const).map((mode) => (
+                    <label className="gs-choice" key={mode}>
+                      <input
+                        type="radio"
+                        name="customer"
+                        checked={customerMode === mode}
+                        onChange={() => {
+                          setCustomerDraft(mode);
+                          setCustomerStatus("idle");
+                        }}
+                      />
+                      {mode === "occasional" ? "Cliente ocasional" : "Cliente registrado"}
+                    </label>
+                  ))}
+                </div>
+                <p className="gs-muted">
+                  El crédito solo está disponible para clientes registrados.
+                </p>
+              </fieldset>
+              <div className="gs-actionbar">
+                <Button
+                  type="submit"
+                  className={goldButton}
+                  disabled={
+                    customerMode === customerDefault ||
+                    readStatus !== "ready" ||
+                    customerStatus === "saving"
+                  }
+                >
+                  Guardar preferencia
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={customerMode === customerDefault || customerStatus === "saving"}
+                  onClick={() => {
+                    setCustomerDraft(null);
+                    setCustomerStatus("idle");
+                  }}
+                >
+                  Descartar cambios
+                </Button>
+                <span role="status">
+                  {customerStatus === "saved"
+                    ? "Preferencia guardada."
+                    : customerStatus === "failed"
+                      ? "No se pudo guardar la preferencia."
+                      : null}
+                </span>
+              </div>
+            </form>
+            <div className="gs-divider" />
+            <CardHead title="Control de caja" description="Una caja física; turnos consecutivos.">
+              <span className="gs-state" data-on={settings.cashControlEnabled}>
+                <span className="gs-dot" />
+                {settings.cashControlEnabled ? "Activado" : "Desactivado"}
+              </span>
+            </CardHead>
+            <div>
+              <label className="gs-check-row" htmlFor="settings-cash-control">
+                <input
+                  id="settings-cash-control"
+                  type="checkbox"
+                  checked={settings.cashControlEnabled === true}
+                  disabled={
+                    readStatus !== "ready" ||
+                    savingCashControl ||
+                    (settings.cashControlEnabled && cashOpen !== false)
+                  }
+                  onChange={(event) => setCashChange(event.target.checked)}
+                />
+                Control de caja diaria
+              </label>
+              <p className="gs-muted mt-2">
+                Al activarlo, las nuevas ventas y los abonos requieren una caja abierta.
+              </p>
+            </div>
+            <p className="gs-muted" role="status">
+              {cashOpen
+                ? "Cierra el turno abierto antes de desactivar el control."
+                : checkingCash
+                  ? "Consultando estado de caja…"
+                  : !cashReadError
+                    ? "No se puede desactivar el control mientras exista un turno abierto."
+                    : "No se pudo consultar el estado de caja."}
+            </p>
+            {cashReadError && (
               <Button
                 type="button"
                 variant="outline"
-                disabled={
-                  readStatus !== "ready" || resetting || businessState === "saving" || savingLabels
-                }
+                className="self-start"
+                onClick={() => setCashRevision((value) => value + 1)}
               >
-                {resetting ? "Restableciendo…" : "Restablecer valores"}
+                Reintentar
               </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Restablecer los ajustes del negocio</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Se guardarán en la base de datos el nombre, dirección, teléfono, tasa, moneda y
-                  configuración de etiquetas predeterminados. Esta acción sustituye los valores
-                  actuales.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                <AlertDialogAction onClick={() => void reset()}>
-                  Guardar valores predeterminados
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-          <span className="text-sm text-muted-foreground" role="status" aria-live="polite">
-            {stateMessage}
-          </span>
+            )}
+          </section>
+          <section
+            id="settings-panel-print"
+            role="tabpanel"
+            aria-labelledby="settings-tab-print"
+            tabIndex={0}
+            hidden={activeSection !== "print"}
+            className="gs-panel"
+          >
+            <div className="gs-print-columns">
+              <form
+                className="gs-shell-card gs-settings-card"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  savePaper();
+                }}
+              >
+                <CardHead
+                  title="Recibos de venta"
+                  description="Formato predeterminado en este navegador."
+                />
+                <Field id="settings-receipt-paper" label="Formato de recibo">
+                  <select
+                    id="settings-receipt-paper"
+                    value={paper}
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    onChange={(event) => {
+                      setPaperDraft(event.target.value === "a4" ? "a4" : "thermal");
+                      setPaperStatus("");
+                    }}
+                  >
+                    <option value="thermal">Térmico · 80 mm</option>
+                    <option value="a4">A4</option>
+                  </select>
+                </Field>
+                <p className="gs-muted">Puedes cambiar el formato al abrir cualquier recibo.</p>
+                <div className="gs-actionbar">
+                  <Button type="submit" disabled={paper === receiptPaper} className={goldButton}>
+                    Guardar preferencia
+                  </Button>
+                  <span role="status">{paperStatus}</span>
+                </div>
+                <div className="gs-divider" />
+                <div>
+                  <h3 className="gs-print-subtitle">Prueba de impresión</h3>
+                  <p className="gs-muted mt-1">
+                    Comprueba el formato con un recibo de muestra. No registra una venta.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  className="self-start"
+                  variant="outline"
+                  onClick={() => setPrintSample("receipt")}
+                >
+                  <Printer /> Imprimir prueba
+                </Button>
+              </form>
+              <section
+                className="gs-shell-card gs-settings-card gs-card-tight"
+                aria-label="Etiquetas de código de barras"
+              >
+                <CardHead
+                  title="Etiquetas de código de barras"
+                  description="Los ajustes válidos se guardan al cambiarlos."
+                />
+                <LabelSizeControls
+                  key={labelRevision}
+                  settings={settings}
+                  disabled={readStatus !== "ready" || savingLabels}
+                  onChange={saveLabelPatch}
+                  onPrintReadyChange={setLabelPrintReady}
+                  embedded
+                />
+                <div className="gs-divider" />
+                <div className="gs-actionbar">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={readStatus !== "ready" || savingLabels || !labelPrintReady}
+                    onClick={() => setPrintSample("label")}
+                  >
+                    <Printer /> Imprimir prueba
+                  </Button>
+                  <ConfirmAction
+                    title="Restablecer tamaño de etiqueta"
+                    description="Volver a 50 × 30 mm y a las barras predeterminadas. El precio y los datos del negocio se conservan."
+                    action="Restablecer"
+                    onConfirm={resetLabel}
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={readStatus !== "ready" || savingLabels}
+                    >
+                      Restablecer tamaño
+                    </Button>
+                  </ConfirmAction>
+                </div>
+              </section>
+            </div>
+          </section>
+          <section
+            id="settings-panel-system"
+            role="tabpanel"
+            aria-labelledby="settings-tab-system"
+            tabIndex={0}
+            hidden={activeSection !== "system"}
+            className="gs-panel gs-shell-card gs-system-card"
+          >
+            <div className="gs-settings-card">
+              <CardHead title="Información del sistema" />
+              <dl className="gs-info-rows">
+                <div>
+                  <dt>Aplicación</dt>
+                  <dd>Grace Supply</dd>
+                </div>
+                <div>
+                  <dt>Versión</dt>
+                  <dd>
+                    {typeof __GRACE_BUILD_VERSION__ === "string"
+                      ? __GRACE_BUILD_VERSION__
+                      : "No disponible"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Entorno</dt>
+                  <dd>{import.meta.env.MODE === "production" ? "Producción" : "Desarrollo"}</dd>
+                </div>
+              </dl>
+            </div>
+            <div className="gs-settings-card">
+              <CardHead
+                title="Caché local"
+                description="Borra solo las listas temporales de este navegador. Se conservan la sesión, las preferencias de impresión y los datos de PostgreSQL."
+              />
+              <div className="gs-actionbar">
+                <ConfirmAction
+                  title="Borrar caché local"
+                  description="Se quitarán únicamente las listas temporales. La sesión, las preferencias de impresión y los datos de PostgreSQL se conservan."
+                  action="Borrar caché local"
+                  onConfirm={clearLocalCache}
+                >
+                  <Button type="button" variant="destructive">
+                    Borrar caché local
+                  </Button>
+                </ConfirmAction>
+              </div>
+            </div>
+          </section>
         </div>
-      </form>
-
-      <div
-        id="settings-panel-labels"
-        role="tabpanel"
-        aria-labelledby="settings-tab-labels"
-        tabIndex={0}
-        className="settings-labels-section max-w-xl mt-6"
-        hidden={activeSection !== "labels"}
-      >
-        <h3 className="font-display text-lg mb-2">Etiquetas de código de barras</h3>
-        <p className="mb-3 text-sm text-muted-foreground">
-          Los cambios se guardan tras cada ajuste. Si falla el guardado, puedes volver a intentarlo.
-        </p>
-        <LabelSizeControls
-          settings={settings}
-          disabled={readStatus !== "ready" || savingLabels || resetting}
-          onChange={saveLabelPatch}
-        />
       </div>
-
-      <div
-        id="settings-panel-cache"
-        role="tabpanel"
-        aria-labelledby="settings-tab-cache"
-        tabIndex={0}
-        className="rounded-lg border border-border bg-card p-4 max-w-xl mt-6"
-        hidden={activeSection !== "cache"}
+      <AlertDialog
+        open={cashChange !== null}
+        onOpenChange={(open) => {
+          if (!open) setCashChange(null);
+        }}
       >
-        <h3 className="font-display text-lg">Caché local</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Borra solo las listas guardadas en este navegador (clientes, inventario, ventas y
-          compras). No elimina datos de PostgreSQL ni cierra tu sesión.
-        </p>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button variant="destructive" className="mt-3">
-              Borrar caché local
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {cashChange ? "Activar control de caja" : "Desactivar control de caja"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {cashChange
+                ? "Las nuevas ventas y los abonos requerirán una caja abierta."
+                : "Las nuevas ventas y los abonos podrán registrarse sin abrir caja."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (cashChange !== null) void saveCashControl(cashChange);
+              }}
+            >
+              Confirmar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Dialog
+        open={printSample !== null}
+        onOpenChange={(open) => {
+          if (!open) setPrintSample(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Prueba de impresión</DialogTitle>
+            <DialogDescription>
+              {printSample === "label" ? "Etiqueta de muestra" : "Recibo de muestra"}. No registra
+              una venta.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="gs-test-paper">
+            {printSample === "receipt" ? (
+              <article
+                ref={receiptRef}
+                id="receipt-print"
+                className="gs-mini-receipt"
+                data-format={paper}
+              >
+                <div className="receipt-heading">
+                  <strong className="receipt-business">{settings.businessName}</strong>
+                  <p>Recibo de prueba</p>
+                </div>
+                <table className="w-full">
+                  <thead>
+                    <tr>
+                      <th>Producto</th>
+                      <th>Cant.</th>
+                      <th>Precio</th>
+                      <th>Importe</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Producto de muestra</td>
+                      <td>1</td>
+                      <td>RD$120.00</td>
+                      <td>RD$120.00</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p className="receipt-total">Total RD$120.00</p>
+              </article>
+            ) : (
+              <div className="gs-mini-label">
+                <strong>{settings.businessName}</strong>
+                <p>Etiqueta de prueba</p>
+                <Barcode value="MUESTRA-080" width={1.3} height={30} />
+                {settings.labelShowPrice && <p>RD$120.00</p>}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPrintSample(null)}>
+              Cerrar
             </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Borrar las listas guardadas en este navegador</AlertDialogTitle>
-              <AlertDialogDescription>
-                Se quitarán únicamente las claves locales de clientes, inventario, ventas y compras.
-                La sesión, los tokens de autenticación y los datos de PostgreSQL no se modificarán.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancelar</AlertDialogCancel>
-              <AlertDialogAction onClick={clearLocalCache}>Borrar caché local</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
+            <Button
+              type="button"
+              disabled={printing}
+              className={goldButton}
+              onClick={() => void printExample()}
+            >
+              <Printer /> Imprimir
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+function CardHead({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="gs-card-head">
+      <div>
+        <h2>{title}</h2>
+        {description && <p className="gs-muted">{description}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ConfirmAction({
+  title,
+  description,
+  action,
+  onConfirm,
+  children,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => void | Promise<void>;
+  children: React.ReactNode;
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>{children}</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          <AlertDialogAction onClick={() => void onConfirm()}>{action}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -419,7 +844,12 @@ function Field({
 }) {
   const errorId = `${id}-error`;
   return (
-    <div className="space-y-1.5">
+    <div
+      className={
+        "gs-field" +
+        (id === "settings-businessName" || id === "settings-businessAddress" ? " gs-span" : "")
+      }
+    >
       <Label htmlFor={id}>{label}</Label>
       {children}
       {error && (

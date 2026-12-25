@@ -20,10 +20,14 @@ export function LabelSizeControls({
   settings,
   onChange,
   disabled = false,
+  embedded = false,
+  onPrintReadyChange,
 }: {
   settings: Settings;
   onChange: (patch: Partial<Settings>) => Promise<Settings>;
   disabled?: boolean;
+  embedded?: boolean;
+  onPrintReadyChange?: (ready: boolean) => void;
 }) {
   const [draft, setDraft] = useState<Partial<Settings>>({});
   const [numericText, setNumericText] = useState<
@@ -33,7 +37,7 @@ export function LabelSizeControls({
     Partial<Record<"labelWidthMm" | "labelHeightMm" | "labelBarWidth" | "labelBarHeight", string>>
   >({});
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("Ajustes confirmados.");
+  const [message, setMessage] = useState("");
   const [failedPatch, setFailedPatch] = useState<Partial<Settings> | null>(null);
   const visibleSettings = { ...settings, ...draft };
   const change = async (patch: Partial<Settings>) => {
@@ -84,13 +88,23 @@ export function LabelSizeControls({
     }
   }, [settings, draft]);
 
+  const printReady = !saving && !failedPatch && !Object.values(fieldErrors).some(Boolean);
+  useEffect(() => onPrintReadyChange?.(printReady), [onPrintReadyChange, printReady]);
+
   const activePreset = labelPresets.find(
     (p) =>
       p.widthMm === visibleSettings.labelWidthMm && p.heightMm === visibleSettings.labelHeightMm,
   )?.key;
 
   return (
-    <div className="no-print space-y-3 rounded-md border border-border p-4" aria-busy={saving}>
+    <div
+      className={
+        embedded
+          ? "no-print gs-settings-card"
+          : "no-print space-y-3 rounded-md border border-border p-4"
+      }
+      aria-busy={saving}
+    >
       <div className="space-y-1.5">
         <Label htmlFor="label-size-preset">Tamaño de etiqueta</Label>
         <Select
@@ -213,7 +227,12 @@ export function LabelSizeControls({
         />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+        <p
+          className="text-sm text-muted-foreground"
+          role="status"
+          aria-live="polite"
+          hidden={!message}
+        >
           {message}
         </p>
         {failedPatch && (

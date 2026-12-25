@@ -108,7 +108,7 @@ function reportFor(periodType, anchorDate) {
 
 async function signInSyntheticAdmin(
   page,
-  { inventoryProfile = profile, inventoryMode, save, sale } = {},
+  { inventoryProfile = profile, inventoryMode, save, sale, cashOpen = () => false } = {},
 ) {
   const tokenNow = Math.floor(Date.now() / 1000);
   const accessToken = `${base64Url({ alg: "HS256", typ: "JWT" })}.${base64Url({
@@ -133,12 +133,36 @@ async function signInSyntheticAdmin(
   await page.route("**/functions/v1/manage-profile", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"profiles":[]}' }),
   );
+  let savedSettings = settings;
   await page.route("**/rest/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const table = url.pathname.split("/").at(-1);
     let data = [];
     if (table === "user_profiles") data = [inventoryProfile];
-    if (table === "settings") data = [settings];
+    if (table === "settings") {
+      if (route.request().method() === "PATCH")
+        savedSettings = { ...savedSettings, ...route.request().postDataJSON() };
+      data = [savedSettings];
+    }
+    if (table === "get_cash_control_status") {
+      data = {
+        enabled: savedSettings.cash_control_enabled,
+        business_date: currentBusinessDate(),
+        session: null,
+      };
+      if (cashOpen())
+        data.session = {
+          id: adminId,
+          business_date: currentBusinessDate(),
+          opening_amount: "50",
+          status: "open",
+          opened_by: adminId,
+          opened_by_name: "QA",
+          opened_at: new Date().toISOString(),
+        };
+      await route.fulfill({ json: data });
+      return;
+    }
     if (table === "inventory") {
       const mode = inventoryMode?.();
       if (mode === "error") {
@@ -212,19 +236,59 @@ test("settings preserves edits across tabs and validates before saving", async (
   await page.goto("/settings");
   const name = page.getByRole("textbox", { name: "Nombre del negocio" });
   const submit = page.getByRole("button", { name: "Guardar ajustes" });
+  const confirmation = page.getByText("Cambios confirmados.", { exact: true });
   await expect(name).toHaveValue(settings.business_name);
+  await expect(name).toBeEnabled();
+  await expect(confirmation).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await name.fill("Cambio provisional");
+  await expect(submit).toBeEnabled();
+  await name.fill(settings.business_name);
+  await expect(submit).toBeDisabled();
+  await expect(confirmation).toHaveCount(0);
   await name.clear();
   await submit.click();
   await expect(page.getByText("Escribe el nombre del negocio.")).toBeVisible();
   expect(writes).toHaveLength(0);
   await name.fill("Grace Supply QA");
-  await page.getByRole("tab", { name: "Etiquetas" }).click();
+  await page.getByRole("tab", { name: "Impresión" }).click();
   await page.getByRole("tab", { name: "Negocio" }).click();
   await expect(name).toHaveValue("Grace Supply QA");
+  await page.route(
+    "**/rest/v1/rpc/save_sales_tax_v1",
+    (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Synthetic settings write failure" }),
+      }),
+    { times: 1 },
+  );
+  await submit.click();
+  await expect(
+    page.getByText("No se guardaron los cambios. Puedes corregirlos o volver a intentarlo."),
+  ).toBeVisible();
+  await expect(name).toHaveValue("Grace Supply QA");
+  await expect(confirmation).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  expect(writes).toHaveLength(0);
   await submit.click();
   await expect(page.getByText("Ajustes del negocio guardados")).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0].business_name).toBe("Grace Supply QA");
+  await expect(confirmation).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await name.fill("Nueva edición");
+  await expect(confirmation).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  await name.fill("Grace Supply QA");
+  await expect(submit).toBeDisabled();
+  await expect(confirmation).toHaveCount(0);
+  await name.fill("Borrador sin guardar");
+  await page.getByRole("button", { name: "Descartar cambios" }).click();
+  await expect(name).toHaveValue("Grace Supply QA");
+  await expect(confirmation).toHaveCount(0);
+  expect(writes).toHaveLength(1);
 });
 
 test("inventory distinguishes an empty catalog from a failed read and preserves row access", async ({
@@ -356,7 +420,7 @@ test("settings and reports fit the approved desktop viewports", async ({ page })
   await page.goto("/settings");
   const businessName = page.getByRole("textbox", { name: "Nombre del negocio" });
   await businessName.fill("Grace QA — pendiente");
-  await page.getByRole("tab", { name: "Etiquetas" }).click();
+  await page.getByRole("tab", { name: "Impresión" }).click();
   await page.getByRole("tab", { name: "Negocio" }).click();
   await expect(businessName).toHaveValue("Grace QA — pendiente");
 
@@ -369,7 +433,7 @@ test("settings and reports fit the approved desktop viewports", async ({ page })
     await page.setViewportSize(viewport);
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
-    for (const section of ["Negocio", "Etiquetas", "Caché local"]) {
+    for (const section of ["Negocio", "Ventas y caja", "Impresión", "Sistema"]) {
       await page.getByRole("tab", { name: section }).click();
       layouts.push({
         module: `Ajustes/${section}`,
@@ -414,7 +478,7 @@ test("settings and reports fit the approved desktop viewports", async ({ page })
     });
   }
 
-  expect(layouts).toHaveLength(16);
+  expect(layouts).toHaveLength(20);
 });
 
 test("inventory uses complete rows in all approved desktop viewports", async ({ page }) => {
@@ -483,4 +547,81 @@ test("sale receipts open with 80 mm thermal paper and allow selecting A4", async
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await openReceipt.click();
   await expect(paper).toHaveValue("thermal");
+});
+
+test("settings confirms cash changes and keeps printing preferences separate", async ({ page }) => {
+  let open = false;
+  await signInSyntheticAdmin(page, { cashOpen: () => open });
+  await page.goto("/settings");
+  await page.getByRole("tab", { name: "Ventas y caja" }).click();
+  const cash = page.getByRole("checkbox", { name: "Control de caja diaria" });
+  await expect(cash).toBeEnabled();
+  await cash.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancelar" }).click();
+  await expect(cash).not.toBeChecked();
+  await cash.click();
+  open = true;
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(cash).toBeChecked();
+  await expect(cash).toBeDisabled();
+  await expect(
+    page.getByText("Cierra el turno abierto antes de desactivar el control."),
+  ).toBeVisible();
+  await page.getByRole("radio", { name: "Cliente registrado" }).check();
+  await page.getByRole("button", { name: "Guardar preferencia" }).click();
+  await expect(page.getByText("Preferencia guardada.", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Impresión" }).click();
+  const paper = page.getByLabel("Formato de recibo");
+  await expect(paper).toHaveValue("thermal");
+  await expect(page.getByText("Ajustes confirmados.")).toHaveCount(0);
+  await paper.selectOption("a4");
+  await page.getByRole("button", { name: "Guardar preferencia" }).click();
+  await expect(page.getByText("Preferencia guardada en este navegador.")).toBeVisible();
+  const printDraft = page.getByRole("button", { name: "Imprimir prueba", exact: true });
+  await page.evaluate(() => {
+    const append = document.body.append.bind(document.body);
+    document.body.append = (...nodes) => {
+      append(...nodes);
+      for (const frame of nodes) {
+        if (frame instanceof HTMLIFrameElement && frame.contentWindow) {
+          frame.contentWindow.print = () => {
+            window.printTest = frame.contentDocument.documentElement.outerHTML;
+            frame.contentWindow.dispatchEvent(new Event("afterprint"));
+          };
+        }
+      }
+    };
+  });
+  await printDraft.first().click();
+  await expect(page.getByRole("dialog")).toContainText("Recibo de prueba");
+  await page.getByRole("dialog").getByRole("button", { name: "Imprimir", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.printTest)).toContain("size: A4");
+  await page.getByRole("dialog").getByRole("button", { name: "Cerrar", exact: true }).click();
+  await printDraft.last().click();
+  await expect(page.getByRole("dialog")).toContainText("Etiqueta de prueba");
+  await page.getByRole("dialog").getByRole("button", { name: "Imprimir", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.printTest)).toContain("size: 50mm 30mm");
+  await page.getByRole("dialog").getByRole("button", { name: "Cerrar", exact: true }).click();
+  await page.getByLabel("Ancho (mm)").fill("65");
+  await expect(page.getByText("Ajuste de etiqueta confirmado.")).toBeVisible();
+  await page.getByRole("button", { name: "Restablecer tamaño" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Restablecer", exact: true })
+    .click();
+  await expect(page.getByLabel("Ancho (mm)")).toHaveValue("50");
+  await expect(page.getByRole("switch", { name: "Mostrar precio en la etiqueta" })).toBeChecked();
+  await page.getByRole("tab", { name: "Sistema" }).click();
+  await expect(page.getByText("Información del sistema")).toBeVisible();
+  await expect(page.getByText("Desarrollo", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Borrar caché local" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Borrar caché local" }).click();
+  await expect(page.getByText(/Caché local del catálogo/)).toBeVisible();
+  await page.reload();
+  await page.getByRole("tab", { name: "Impresión" }).click();
+  await expect(paper).toHaveValue("a4");
+  await page.goto("/sales");
+  await expect(page.getByRole("combobox", { name: "Tipo de cliente" })).toHaveText(
+    "Cliente registrado",
+  );
 });

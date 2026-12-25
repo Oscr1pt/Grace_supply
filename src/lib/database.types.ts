@@ -386,6 +386,7 @@ export type Database = {
           tax_policy_approved_by: UUID | null;
           tax_receipt_mode: "internal";
           cash_control_enabled: boolean;
+          default_sales_customer_mode: "occasional" | "registered";
         },
         never
       >;
@@ -424,6 +425,7 @@ export type Database = {
       };
       sales_receipt_settings: {
         Row: {
+          default_sales_customer_mode: "occasional" | "registered";
           business_name: string;
           business_address: string;
           business_phone: string;

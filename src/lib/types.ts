@@ -293,7 +293,10 @@ export type Expense = {
   updatedAt?: string;
 };
 
+export type SalesCustomerMode = "registered" | "occasional";
+
 export type Settings = {
+  defaultSalesCustomerMode?: SalesCustomerMode;
   businessName: string;
   businessAddress: string;
   businessPhone: string;

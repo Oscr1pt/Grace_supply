@@ -891,3 +891,328 @@ main:has(.sales-page-root) > div {
     min-width: 48rem;
   }
 }
+
+/* Settings, approved option A. */
+.gs-workspace {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.gs-workspace > .settings-sections {
+  flex: none;
+}
+.gs-workspace [role="tabpanel"] {
+  min-width: 0;
+}
+.gs-workspace .gs-stage {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+.gs-stage [hidden],
+.gs-workspace [hidden] {
+  display: none !important;
+}
+.gs-stage .gs-panel {
+  min-width: 0;
+  max-width: 62rem;
+  align-self: start;
+}
+.gs-settings-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.05rem;
+}
+.gs-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+.gs-card-head h2 {
+  font-size: 1.5rem;
+  line-height: 1.1;
+  font-weight: 600;
+}
+.gs-card-head p {
+  margin-top: 0.3rem;
+}
+.gs-muted {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.gs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  min-width: 0;
+}
+.gs-field label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.gs-field input,
+.gs-field select {
+  min-width: 0;
+}
+.gs-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.gs-span {
+  grid-column: 1/-1;
+}
+.gs-divider {
+  border-top: 1px solid var(--border);
+}
+.gs-check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.gs-check-row input[type="checkbox"],
+.gs-choice input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--gold);
+  flex: none;
+}
+.gs-choice-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.gs-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 0.8rem;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+  min-width: 0;
+}
+.gs-choice:has(input:checked) {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, var(--card));
+}
+.gs-actionbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.gs-actionbar [role="status"] {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.gs-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+  border-radius: 99px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  padding: 0.3rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.gs-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 99px;
+  background: currentColor;
+}
+.gs-state[data-on="true"] {
+  background: #e8f5ed;
+  color: #166534;
+}
+.gs-print-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+.gs-print-columns .gs-settings-card {
+  height: auto;
+}
+.gs-print-subtitle {
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.gs-card-tight {
+  gap: 0.85rem;
+}
+.gs-info-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.gs-mini-receipt {
+  font-size: 11px;
+  background: white;
+  color: #111;
+  width: 190px;
+  max-width: 100%;
+  padding: 12px;
+  line-height: 1.4;
+  box-shadow: 0 1px 4px #0002;
+}
+.gs-mini-receipt[data-format="a4"] {
+  width: 240px;
+}
+.gs-mini-receipt strong {
+  display: block;
+  text-align: center;
+  font-size: 12px;
+}
+.gs-mini-receipt p {
+  text-align: center;
+  margin: 4px 0;
+}
+.gs-mini-receipt .gs-receipt-line {
+  border-top: 1px dashed #999;
+  padding: 6px 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gs-mini-label {
+  width: 190px;
+  max-width: 100%;
+  padding: 8px;
+  background: #fff;
+  color: #111;
+  text-align: center;
+  font:
+    11px/1.3 Inter,
+    system-ui,
+    sans-serif;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+}
+.gs-shell-card {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+}
+.gs-system-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.3rem;
+  align-items: start;
+}
+.gs-system-card > div:last-child {
+  border-left: 1px solid var(--border);
+  padding-left: 1.3rem;
+}
+.gs-test-paper {
+  display: grid;
+  place-items: center;
+  margin-top: 1rem;
+  background: var(--muted);
+  padding: 1.15rem;
+  border-radius: var(--radius);
+}
+.gs-test-paper .gs-mini-receipt,
+.gs-test-paper .gs-mini-label {
+  width: 230px;
+}
+.gs-stage {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+.gs-stage > .gs-panel {
+  min-width: 0;
+  max-width: 62rem;
+}
+.gs-info-rows > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  font-size: 0.875rem;
+}
+.gs-info-rows dt {
+  color: var(--muted-foreground);
+}
+.gs-info-rows dd {
+  text-align: right;
+  font-weight: 500;
+}
+.gs-mini-label svg {
+  max-width: 100%;
+  height: auto;
+  margin: 0.3rem auto;
+}
+@media (min-width: 1024px) and (max-height: 800px) {
+  .gs-settings-card {
+    gap: 0.85rem;
+  }
+  .gs-shell-card {
+    padding: 1.15rem;
+  }
+  .gs-grid-2 {
+    gap: 0.8rem;
+  }
+  .gs-workspace {
+    gap: 0.7rem;
+  }
+  .gs-field {
+    gap: 0.35rem;
+  }
+  .gs-card-tight {
+    gap: 0.7rem;
+  }
+}
+@media (max-width: 1023px) {
+  .gs-workspace {
+    gap: 0.8rem;
+  }
+  .gs-workspace > .settings-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .gs-workspace .settings-section-tab {
+    padding: 0.6rem 0.65rem;
+    font-size: 0.85rem;
+    border-bottom: 2px solid transparent;
+  }
+  .gs-workspace .settings-section-tab[aria-selected="true"] {
+    border-bottom-color: var(--gold);
+  }
+  .gs-print-columns,
+  .gs-system-card {
+    grid-template-columns: 1fr;
+  }
+  .gs-system-card > div:last-child {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 1rem 0 0;
+  }
+  .gs-shell-card {
+    padding: 1.1rem;
+  }
+}
+@media (max-width: 480px) {
+  .gs-grid-2,
+  .gs-choice-group {
+    grid-template-columns: 1fr;
+  }
+}

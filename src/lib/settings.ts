@@ -5,6 +5,7 @@ import type { UUID } from "./database.types";
 import {
   confirmMutation,
   persistenceFailure,
+  PersistenceError,
   setReadFailure,
   userPersistenceMessage,
 } from "./persistence.js";
@@ -23,6 +24,7 @@ export const defaultSettings: Settings = {
   taxPolicyApprovedBy: null,
   taxReceiptMode: "internal",
   cashControlEnabled: false,
+  defaultSalesCustomerMode: "occasional",
   currency: "DOP",
   labelWidthMm: 50,
   labelHeightMm: 30,
@@ -135,6 +137,15 @@ export function useSettings() {
           .update(toDb(patch as Record<string, unknown>) as never)
           .eq("id", SETTINGS_ID as UUID)
           .select("*");
+        if (
+          response.error?.code === "55000" &&
+          response.error.message === "cash_session_must_close_before_disabling_control"
+        ) {
+          throw new PersistenceError(
+            "conflict",
+            "Cierra el turno abierto antes de desactivar el control.",
+          );
+        }
         const persisted = await confirmMutation(response, { id: SETTINGS_ID });
         return {
           ...defaultSettings,
@@ -169,7 +180,9 @@ export function useSettings() {
           // Sales users receive only the receipt projection, never the settings table.
           const receipt = await supabase
             .from("sales_receipt_settings")
-            .select("business_name,business_address,business_phone,tax_rate,currency")
+            .select(
+              "business_name,business_address,business_phone,tax_rate,currency,default_sales_customer_mode",
+            )
             .maybeSingle();
           if (receipt.error || !receipt.data) throw persistenceFailure(error);
           commitRead({
@@ -179,6 +192,7 @@ export function useSettings() {
             businessPhone: receipt.data.business_phone,
             taxRate: receipt.data.tax_rate,
             currency: receipt.data.currency,
+            defaultSalesCustomerMode: receipt.data.default_sales_customer_mode ?? "occasional",
           });
           return;
         }

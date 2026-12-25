@@ -24,7 +24,7 @@ test("settings removes only explanatory copy and keeps ITBIS controls without da
   assert.match(source, /Aplicar ITBIS/u);
   assert.match(source, /taxRate:\s*18/u);
   assert.match(source, /Guardar ajustes/u);
-  assert.match(source, /Restablecer valores/u);
+  assert.match(source, /Descartar cambios/u);
   assert.doesNotMatch(source, /settings-taxRate-help/u);
 });
 

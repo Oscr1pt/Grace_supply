@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
+import { readReceiptPaper } from "@/lib/receiptPaperPreference";
 import { useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
 import type {
@@ -123,7 +124,8 @@ function SalesPage() {
   const [cashHistoryHost, setCashHistoryHost] = useState<HTMLDivElement | null>(null);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogPage, setCatalogPage] = useState(1);
-  const [customerMode, setCustomerMode] = useState<"registered" | "occasional">("occasional");
+  const [customerSelection, setCustomerMode] = useState<"registered" | "occasional" | null>(null);
+  const customerMode = customerSelection ?? settings.defaultSalesCustomerMode ?? "occasional";
   const [clientId, setClientId] = useState("");
   const [walkInName, setWalkInName] = useState("");
   const [lines, renderLines] = useState<SaleLine[]>([]);
@@ -420,7 +422,7 @@ function SalesPage() {
   };
 
   const reset = () => {
-    setCustomerMode("occasional");
+    setCustomerMode(null);
     setClientId("");
     setWalkInName("");
     setLines([]);
@@ -1708,7 +1710,7 @@ function ReceiptDialog({
   const [settings] = useSettings();
   const { data: clients } = useSupabaseView("sales_client_lookup");
   const receiptRef = useRef<HTMLDivElement>(null);
-  const [paper, setPaper] = useState<ReceiptPaper>("thermal");
+  const [paper, setPaper] = useState<ReceiptPaper>(readReceiptPaper);
   const [printError, setPrintError] = useState(false);
   const [printing, setPrinting] = useState(false);
 

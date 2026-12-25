@@ -181,7 +181,8 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
   }) => {
     await login(page);
     await page.goto("/settings");
-    await expect(page.getByText("Cambios confirmados.")).toBeVisible();
+    await expect(page.getByText("Cambios confirmados.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Guardar ajustes" })).toBeDisabled();
 
     let writes = 0;
     await page.route("**/rest/v1/settings**", async (route) => {
@@ -258,7 +259,8 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
   }) => {
     await login(page);
     await page.goto("/settings");
-    await expect(page.getByText("Cambios confirmados.")).toBeVisible();
+    await expect(page.getByText("Cambios confirmados.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Guardar ajustes" })).toBeDisabled();
     const draftName = `CHG-20 retry ${suffix}`;
     await page.getByLabel("Nombre del negocio").fill(draftName);
     await page.route("**/rest/v1/settings**", async (route) => {
@@ -283,68 +285,20 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
     expect(saved.data.business_name).toBe(draftName);
   });
 
-  test("requires confirmation to reset and leaves values untouched when canceled", async ({
-    page,
-  }) => {
+  test("discards business edits without persisting them", async ({ page }) => {
     await login(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/settings");
-    await expect(page.getByText("Cambios confirmados.")).toBeVisible();
+    const name = page.getByLabel("Nombre del negocio");
+    await expect(name).toBeEnabled();
+    const previous = await name.inputValue();
+    await name.fill("Borrador sin guardar");
+    await page.getByRole("button", { name: "Descartar cambios" }).click();
+    await expect(name).toHaveValue(previous);
+    await expect(page.getByRole("button", { name: "Guardar ajustes" })).toBeDisabled();
     expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    const before = await service
-      .from("settings")
-      .select(
-        "business_name,tax_rate,label_width_mm,label_height_mm,label_show_price,tax_policy_approved",
-      )
-      .single();
-
-    const resetButton = page.getByRole("button", { name: "Restablecer valores" });
-    await resetButton.focus();
-    await page.keyboard.press("Enter");
-    const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText("Se guardarán en la base de datos");
-    expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-
-    await resetButton.click();
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancelar" }).click();
-    const canceled = await service
-      .from("settings")
-      .select(
-        "business_name,tax_rate,label_width_mm,label_height_mm,label_show_price,tax_policy_approved",
-      )
-      .single();
-    expect(canceled.data).toEqual(before.data);
-
-    await page.getByRole("button", { name: "Restablecer valores" }).click();
-    const confirm = page.waitForResponse(
-      (response) =>
-        response.url().includes("/rest/v1/settings") && response.request().method() === "PATCH",
-    );
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Guardar valores predeterminados" })
-      .click();
-    expect((await confirm).ok()).toBe(true);
-    await expect(page.getByText("Ajustes predeterminados guardados")).toBeVisible();
-    const reset = await service
-      .from("settings")
-      .select(
-        "business_name,tax_rate,label_width_mm,label_height_mm,label_show_price,tax_policy_approved",
-      )
-      .single();
-    expect(reset.data).toEqual({
-      business_name: "GRACE SUPPLY",
-      tax_rate: 18,
-      label_width_mm: 50,
-      label_height_mm: 30,
-      label_show_price: true,
-      tax_policy_approved: policyBefore,
-    });
+      (await service.from("settings").select("business_name").single()).data.business_name,
+    ).toBe(previous);
   });
 
   test("keeps label settings synchronized from both routes and prints only confirmed dimensions and price", async ({
@@ -352,7 +306,8 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
   }) => {
     await login(page);
     await page.goto("/settings");
-    await expect(page.getByText("Ajustes confirmados.")).toBeVisible();
+    await page.getByRole("tab", { name: "Impresión" }).click();
+    await expect(page.getByText("Ajustes confirmados.")).toHaveCount(0);
     await page.locator("#label-width-mm").fill("65");
     await expect(page.getByText("Ajuste de etiqueta confirmado.")).toBeVisible();
     await page.locator("#label-height-mm").fill("35");
@@ -461,6 +416,7 @@ test.describe.serial("CHG-20 settings and barcode safety", () => {
     await expect
       .poll(() => page.evaluate(() => window.__authStorageKeys.length))
       .toBeGreaterThan(0);
+    await page.getByRole("tab", { name: "Sistema" }).click();
     await page.getByRole("button", { name: "Borrar caché local" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Borrar caché local" }).click();
     await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
