@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
-import { readReceiptPaper } from "@/lib/receiptPaperPreference";
+import {
+  parseReceiptPaper,
+  readReceiptPaper,
+  receiptPaperOptions,
+} from "@/lib/receiptPaperPreference";
 import { useSupabaseView, fmtMoney, fmtDate } from "@/lib/storage";
 import { useSettings } from "@/lib/settings";
 import type {
@@ -1694,6 +1698,12 @@ function Row({ label, value, bold }: { label: string; value: string; bold?: bool
   );
 }
 
+const receiptPreviewPaperLabels: Record<ReceiptPaper, string> = {
+  thermal: "80 mm automático",
+  "thermal-210": "80 × 210 mm",
+  a4: "A4",
+};
+
 function ReceiptDialog({
   sale,
   loading,
@@ -1736,169 +1746,196 @@ function ReceiptDialog({
     sale.clientNameSnapshot || historyClientName || client?.name || "Cliente";
   return (
     <Dialog open={!!sale} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg receipt-dialog">
-        <DialogHeader className="no-print">
+      <DialogContent className="receipt-dialog flex flex-col gap-3 overflow-visible p-3 sm:p-6">
+        <DialogHeader className="no-print shrink-0 pr-6 [overflow-wrap:anywhere]">
           <DialogTitle>Recibo {sale.receiptNo}</DialogTitle>
         </DialogHeader>
-        {loading ? (
-          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
-            Cargando detalles del recibo…
-          </p>
-        ) : error ? (
-          <Alert variant="destructive" className="no-print">
-            <AlertTitle>No se pudieron cargar los detalles</AlertTitle>
-            <AlertDescription>
-              {error}
-              <Button type="button" variant="outline" size="sm" className="ml-2" onClick={onRetry}>
-                Reintentar
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : (
-          <div
-            ref={receiptRef}
-            id="receipt-print"
-            className="bg-white text-black p-6 rounded-md font-sans"
-          >
-            <div className="receipt-heading text-center border-b border-gray-300 pb-2">
-              <div
-                className="receipt-business font-display text-2xl"
-                style={{ fontFamily: "'Cormorant Garamond', serif" }}
-              >
-                {settings.businessName}
+        <div
+          className="receipt-preview min-h-0 min-w-0 overflow-y-auto"
+          role="region"
+          aria-label="Contenido del recibo"
+          tabIndex={0}
+        >
+          {loading ? (
+            <p role="status" className="py-8 text-center text-sm text-muted-foreground">
+              Cargando detalles del recibo…
+            </p>
+          ) : error ? (
+            <Alert variant="destructive" className="no-print">
+              <AlertTitle>No se pudieron cargar los detalles</AlertTitle>
+              <AlertDescription>
+                {error}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="ml-2"
+                  onClick={onRetry}
+                >
+                  Reintentar
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <div
+              ref={receiptRef}
+              id="receipt-print"
+              className="bg-white text-black p-6 rounded-md font-sans"
+            >
+              <div className="receipt-heading text-center border-b border-gray-300 pb-2">
+                <div
+                  className="receipt-business font-display text-2xl"
+                  style={{ fontFamily: "'Cormorant Garamond', serif" }}
+                >
+                  {settings.businessName}
+                </div>
+                <div className="text-xs text-gray-600 mt-1">{settings.businessAddress}</div>
+                <div className="text-xs text-gray-600">{settings.businessPhone}</div>
               </div>
-              <div className="text-xs text-gray-600 mt-1">{settings.businessAddress}</div>
-              <div className="text-xs text-gray-600">{settings.businessPhone}</div>
-            </div>
-            {sale.voidedAt && (
-              <div className="receipt-void mt-3 rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
-                <strong>VENTA ANULADA</strong> · {fmtDate(sale.voidedAt)}
-                {sale.voidReason ? ` · Motivo: ${sale.voidReason}` : ""}
+              {sale.voidedAt && (
+                <div className="receipt-void mt-3 rounded border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
+                  <strong>VENTA ANULADA</strong> · {fmtDate(sale.voidedAt)}
+                  {sale.voidReason ? ` · Motivo: ${sale.voidReason}` : ""}
+                </div>
+              )}
+              <div className="receipt-parties flex justify-between text-xs mt-3">
+                <div>
+                  <div className="text-gray-500 uppercase tracking-wider">Cliente</div>
+                  <div className="font-medium text-sm">{displayedClientName}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-gray-500 uppercase tracking-wider">Recibo</div>
+                  <div className="font-mono text-sm">{sale.receiptNo}</div>
+                  <div>{new Date(sale.createdAt).toLocaleString()}</div>
+                  <div className="mt-1">
+                    {sale.paymentType === "credito" ? "Crédito" : "Contado"}
+                  </div>
+                  {sale.paymentAllocations && sale.paymentAllocations.length > 0 && (
+                    <div className="mt-1 space-y-0.5">
+                      {sale.paymentAllocations.map((allocation) => (
+                        <div key={allocation.method}>
+                          {salePaymentMethodLabel(allocation.method)}:{" "}
+                          {fmtMoney(Number(allocation.amount), settings.currency)}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-            <div className="receipt-parties flex justify-between text-xs mt-3">
-              <div>
-                <div className="text-gray-500 uppercase tracking-wider">Cliente</div>
-                <div className="font-medium text-sm">{displayedClientName}</div>
+              <table className="w-full text-xs mt-4">
+                <thead>
+                  <tr className="border-b border-gray-300">
+                    <th className="text-left py-2">Pieza</th>
+                    <th className="text-right py-2">Cant.</th>
+                    <th className="text-right py-2">Precio</th>
+                    <th className="text-right py-2">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sale.lines.map((l) => (
+                    <tr key={l.itemId} className="border-b border-gray-200">
+                      <td className="py-2">
+                        <div className="font-medium">{l.name}</div>
+                        <div className="text-gray-500 font-mono">{l.sku}</div>
+                      </td>
+                      <td className="py-2 text-right">{l.quantity}</td>
+                      <td className="py-2 text-right font-mono">
+                        {fmtMoney(l.unitPrice, settings.currency)}
+                      </td>
+                      <td className="py-2 text-right font-mono">
+                        {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="receipt-totals ml-auto w-full max-w-56 mt-3 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="font-mono">{fmtMoney(sale.subtotal, settings.currency)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>
+                    {sale.taxCalculationEnabled === false
+                      ? "ITBIS desactivado"
+                      : `ITBIS (${sale.taxRate}%)`}
+                  </span>
+                  <span className="font-mono">{fmtMoney(sale.tax, settings.currency)}</span>
+                </div>
+                <div className="receipt-total flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm">
+                  <span>Total</span>
+                  <span className="font-mono">{fmtMoney(sale.total, settings.currency)}</span>
+                </div>
               </div>
-              <div className="text-right">
-                <div className="text-gray-500 uppercase tracking-wider">Recibo</div>
-                <div className="font-mono text-sm">{sale.receiptNo}</div>
-                <div>{new Date(sale.createdAt).toLocaleString()}</div>
-                <div className="mt-1">{sale.paymentType === "credito" ? "Crédito" : "Contado"}</div>
-                {sale.paymentAllocations && sale.paymentAllocations.length > 0 && (
-                  <div className="mt-1 space-y-0.5">
-                    {sale.paymentAllocations.map((allocation) => (
-                      <div key={allocation.method}>
-                        {salePaymentMethodLabel(allocation.method)}:{" "}
-                        {fmtMoney(Number(allocation.amount), settings.currency)}
-                      </div>
+              {showReceiptPolicy ? (
+                <section
+                  data-testid="receipt-policy"
+                  className="receipt-policy mt-3 border-t border-gray-300 pt-3 text-xs leading-5"
+                >
+                  <p data-testid="receipt-policy-thanks" className="text-center font-semibold">
+                    {receiptPolicyCopy.thanks}
+                  </p>
+                  <p
+                    data-testid="receipt-policy-title"
+                    className="mt-1 text-center text-[11px] font-semibold tracking-wide"
+                  >
+                    {receiptPolicyCopy.title}
+                  </p>
+                  <div className="mt-2 space-y-1.5 text-gray-700">
+                    {receiptPolicyCopy.paragraphs.map((paragraph) => (
+                      <p data-testid="receipt-policy-paragraph" key={paragraph}>
+                        {paragraph}
+                      </p>
                     ))}
                   </div>
-                )}
-              </div>
-            </div>
-            <table className="w-full text-xs mt-4">
-              <thead>
-                <tr className="border-b border-gray-300">
-                  <th className="text-left py-2">Pieza</th>
-                  <th className="text-right py-2">Cant.</th>
-                  <th className="text-right py-2">Precio</th>
-                  <th className="text-right py-2">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sale.lines.map((l) => (
-                  <tr key={l.itemId} className="border-b border-gray-200">
-                    <td className="py-2">
-                      <div className="font-medium">{l.name}</div>
-                      <div className="text-gray-500 font-mono">{l.sku}</div>
-                    </td>
-                    <td className="py-2 text-right">{l.quantity}</td>
-                    <td className="py-2 text-right font-mono">
-                      {fmtMoney(l.unitPrice, settings.currency)}
-                    </td>
-                    <td className="py-2 text-right font-mono">
-                      {fmtMoney(l.unitPrice * l.quantity, settings.currency)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="receipt-totals ml-auto w-full max-w-56 mt-3 text-xs space-y-1">
-              <div className="flex justify-between">
-                <span>Subtotal</span>
-                <span className="font-mono">{fmtMoney(sale.subtotal, settings.currency)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>
-                  {sale.taxCalculationEnabled === false
-                    ? "ITBIS desactivado"
-                    : `ITBIS (${sale.taxRate}%)`}
-                </span>
-                <span className="font-mono">{fmtMoney(sale.tax, settings.currency)}</span>
-              </div>
-              <div className="receipt-total flex justify-between border-t border-gray-300 pt-1 font-semibold text-sm">
-                <span>Total</span>
-                <span className="font-mono">{fmtMoney(sale.total, settings.currency)}</span>
-              </div>
-            </div>
-            {showReceiptPolicy ? (
-              <section
-                data-testid="receipt-policy"
-                className="receipt-policy mt-3 border-t border-gray-300 pt-3 text-xs leading-5"
-              >
-                <p data-testid="receipt-policy-thanks" className="text-center font-semibold">
-                  {receiptPolicyCopy.thanks}
-                </p>
-                <p
-                  data-testid="receipt-policy-title"
-                  className="mt-1 text-center text-[11px] font-semibold tracking-wide"
-                >
-                  {receiptPolicyCopy.title}
-                </p>
-                <div className="mt-2 space-y-1.5 text-gray-700">
-                  {receiptPolicyCopy.paragraphs.map((paragraph) => (
-                    <p data-testid="receipt-policy-paragraph" key={paragraph}>
-                      {paragraph}
-                    </p>
-                  ))}
+                </section>
+              ) : (
+                <div className="receipt-thanks text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
+                  Gracias por su compra en {settings.businessName}.
                 </div>
-              </section>
-            ) : (
-              <div className="receipt-thanks text-center text-xs text-gray-500 mt-6 border-t border-gray-300 pt-3">
-                Gracias por su compra en {settings.businessName}.
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
         {printError && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="shrink-0 text-sm text-destructive">
             No se pudo preparar el recibo. Intenta imprimir de nuevo.
           </p>
         )}
-        <DialogFooter className="no-print">
-          <label className="flex items-center gap-2 text-sm">
+        <DialogFooter className="no-print shrink-0 flex-row flex-wrap items-center justify-between gap-1.5 sm:justify-between sm:space-x-0">
+          <label className="flex min-w-0 max-w-full items-center gap-1.5 text-xs">
             Papel
             <select
-              className="rounded-md border border-input bg-background px-2 py-1.5"
+              className="h-9 w-32 min-w-0 rounded-md border border-input bg-background pl-2 text-xs"
               value={paper}
               disabled={printing}
-              onChange={(event) => setPaper(event.target.value === "thermal" ? "thermal" : "a4")}
+              onChange={(event) => setPaper(parseReceiptPaper(event.target.value))}
             >
-              <option value="a4">A4</option>
-              <option value="thermal">Térmico · 80 mm</option>
+              {receiptPaperOptions.map(({ value }) => (
+                <option key={value} value={value}>
+                  {receiptPreviewPaperLabels[value]}
+                </option>
+              ))}
             </select>
           </label>
-          <Button variant="outline" onClick={onClose}>
-            Cerrar
-          </Button>
-          <Button
-            onClick={() => void printReceipt()}
-            disabled={loading || Boolean(error) || printing}
-          >
-            <Printer /> Imprimir recibo
-          </Button>
+          <div className="ml-auto flex shrink-0 gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 shrink-0 px-2 sm:px-3"
+              onClick={onClose}
+            >
+              Cerrar
+            </Button>
+            <Button
+              size="sm"
+              className="h-9 shrink-0 px-2 sm:px-3"
+              onClick={() => void printReceipt()}
+              disabled={loading || Boolean(error) || printing}
+            >
+              <Printer className="hidden sm:block" /> Imprimir
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

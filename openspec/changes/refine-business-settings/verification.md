@@ -7,3 +7,8 @@
 - 19 pruebas unitarias, TypeScript, ESLint focalizado, build de desarrollo, verificación de formato focalizada, OpenSpec strict y git diff --check.
 - Migración 20261225163843 aplicada únicamente en entornos locales aislados. Sin publicación ni operaciones sobre Supabase Cloud.
 - QA manual del nuevo módulo de Ajustes aprobado por el propietario. El commit queda preparado para preflight.
+## Validación de impresión térmica y vista previa
+
+- El propietario aprobó el QA manual y autorizó publicar el formato fijo de 80 × 210 mm, la preferencia por navegador y los ajustes del modal. La prueba física con Rongta confirmó la mejora del formato fijo.
+- Chromium verificó el modal a 320, 390 y 1280 px. El pie mantiene Papel a la izquierda y Cerrar e Imprimir a la derecha, en una fila en escritorio. Los recibos largos conservan el desplazamiento vertical.
+- Los PDF de 1, 5 y 50 productos verificaron dimensiones, paginación y contenido en A4, térmico automático y térmico fijo. Sin cambios de lógica financiera ni migraciones.

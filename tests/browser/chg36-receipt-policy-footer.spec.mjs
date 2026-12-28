@@ -295,7 +295,7 @@ test.describe.serial("CHG-36 receipt policy footer", () => {
         window.__receiptPrint = null;
       });
       await currentReceipt.getByLabel("Papel").selectOption(paper);
-      await currentReceipt.getByRole("button", { name: "Imprimir recibo" }).click();
+      await currentReceipt.getByRole("button", { name: "Imprimir", exact: true }).click();
       await expect
         .poll(() => page.evaluate(() => window.__receiptPrint?.html))
         .toContain("size: " + size);

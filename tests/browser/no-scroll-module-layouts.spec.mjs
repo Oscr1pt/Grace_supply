@@ -108,7 +108,7 @@ function reportFor(periodType, anchorDate) {
 
 async function signInSyntheticAdmin(
   page,
-  { inventoryProfile = profile, inventoryMode, save, sale, cashOpen = () => false } = {},
+  { inventoryProfile = profile, inventoryMode, save, sale, saleLines, cashOpen = () => false } = {},
 ) {
   const tokenNow = Math.floor(Date.now() / 1000);
   const accessToken = `${base64Url({ alg: "HS256", typ: "JWT" })}.${base64Url({
@@ -183,7 +183,7 @@ async function signInSyntheticAdmin(
     } else if (table === "search_sales_history" && sale) {
       data = { records: [sale], total_count: 1 };
     } else if (table === "sale_lines" && sale) {
-      data = [
+      data = saleLines ?? [
         {
           name: inventory[0].name,
           sku: inventory[0].sku,
@@ -521,7 +521,9 @@ test("inventory uses complete rows in all approved desktop viewports", async ({ 
   console.log("Inventario data-fit", JSON.stringify(inventoryLayouts));
 });
 
-test("sale receipts open with 80 mm thermal paper and allow selecting A4", async ({ page }) => {
+test("sale receipts honor the browser format and allow a per-receipt override", async ({
+  page,
+}) => {
   await signInSyntheticAdmin(page, {
     sale: {
       id: "a2000000-0000-4000-8000-000000000501",
@@ -541,12 +543,151 @@ test("sale receipts open with 80 mm thermal paper and allow selecting A4", async
   const dialog = page.getByRole("dialog");
   const paper = dialog.getByLabel("Papel");
   await openReceipt.click();
+  await expect(paper.locator("option")).toHaveText(["80 mm automático", "80 × 210 mm", "A4"]);
   await expect(paper).toHaveValue("thermal");
+  await expect(dialog.locator("tbody tr")).toHaveCount(1);
+  await expect
+    .poll(() =>
+      dialog.locator(".receipt-preview").evaluate((el) => el.scrollHeight - el.clientHeight),
+    )
+    .toBe(0);
   await paper.selectOption("a4");
   await expect(paper).toHaveValue("a4");
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await openReceipt.click();
   await expect(paper).toHaveValue("thermal");
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await page.evaluate(() => localStorage.setItem("grace_supply_receipt_paper", "thermal-210"));
+  await openReceipt.click();
+  await expect(paper).toHaveValue("thermal-210");
+});
+
+test("receipt preview fits narrow and desktop screens with actions outside the scroll area", async ({
+  page,
+}, testInfo) => {
+  const lines = inventory.map(({ id, name }, index) => ({
+    item_id: id,
+    name: name + " NOMBREDEPRODUCTOSINALGUNESPACIO",
+    sku: "SKU-SIN-ESPACIOS-" + "ABC123".repeat(8) + index,
+    quantity: 25,
+    unit_price: 1250500.25,
+  }));
+  const sale = {
+    id: "a2000000-0000-4000-8000-000000000502",
+    receipt_no: "QA-REC-PREVIEW",
+    client_name_snapshot: "ClienteSinEspacios".repeat(5),
+    piece_count: lines.length * 25,
+    subtotal: 937875187.5,
+    tax: 0,
+    total: 937875187.5,
+    payment_type: "contado",
+    created_at: new Date().toISOString(),
+  };
+  await signInSyntheticAdmin(page, { sale, saleLines: lines });
+  await page.goto("/sales");
+  await page.getByRole("button", { name: "Historial" }).click();
+  const open = page.getByRole("button", { name: "Ver recibo QA-REC-PREVIEW" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  const preview = dialog.locator(".receipt-preview");
+  const close = dialog.getByRole("button", { name: "Cerrar", exact: true });
+  await expect(preview.locator("tbody tr")).toHaveCount(lines.length);
+  await expect(preview.getByRole("columnheader")).toHaveCount(4);
+  await expect(preview.locator("tbody tr").last()).toContainText(lines.at(-1).sku);
+  await expect(preview.locator("tbody tr").first().getByRole("cell").last()).toContainText(
+    "31,262,506.25",
+  );
+  await expect(preview.locator(".receipt-total")).toContainText("937,875,187.50");
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 390, height: 844 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expect
+      .poll(() =>
+        dialog.evaluate((modal) => {
+          const body = modal.querySelector(".receipt-preview");
+          const footer = modal.querySelector(".no-print:last-of-type");
+          const bounds = modal.getBoundingClientRect();
+          const controls = [...footer.querySelectorAll("select,button")];
+          const footerBounds = footer.getBoundingClientRect();
+          const paperLabel = footer.querySelector("label");
+          const textNodes = body.querySelectorAll(
+            "th, td, .receipt-parties > div, .receipt-totals > div",
+          );
+          const range = document.createRange();
+          const bodyBounds = body.getBoundingClientRect();
+          return {
+            fitsViewport:
+              bounds.left >= 0 &&
+              bounds.right <= innerWidth &&
+              bounds.top >= 0 &&
+              bounds.bottom <= innerHeight,
+            modalOverflow: modal.scrollWidth - modal.clientWidth,
+            modalVerticalOverflow: modal.scrollHeight - modal.clientHeight,
+            previewOverflow: body.scrollWidth - body.clientWidth,
+            previewScrolls: body.scrollHeight > body.clientHeight,
+            controlsAligned:
+              paperLabel.textContent.trim().startsWith("Papel") &&
+              Math.abs(paperLabel.getBoundingClientRect().left - footerBounds.left) < 1 &&
+              Math.abs(controls.at(-1).getBoundingClientRect().right - footerBounds.right) < 1,
+            desktopControlsInOneRow:
+              innerWidth < 640 ||
+              (controls.length === 3 &&
+                controls.every((control, index) => {
+                  const r = control.getBoundingClientRect();
+                  return (
+                    Math.abs(r.top - controls[0].getBoundingClientRect().top) < 1 &&
+                    (index === 0 || r.left >= controls[index - 1].getBoundingClientRect().right)
+                  );
+                })),
+            controlsFit: controls.every((control) => {
+              const r = control.getBoundingClientRect();
+              return (
+                r.left >= bounds.left &&
+                r.right <= bounds.right &&
+                r.top >= bodyBounds.bottom &&
+                r.bottom <= bounds.bottom
+              );
+            }),
+            textFits: [...textNodes].every((cell) => {
+              range.selectNodeContents(cell);
+              return [...range.getClientRects()].every(
+                (r) =>
+                  r.left >= bodyBounds.left && r.right <= bodyBounds.left + body.clientWidth + 1,
+              );
+            }),
+          };
+        }),
+      )
+      .toEqual({
+        fitsViewport: true,
+        modalOverflow: 0,
+        modalVerticalOverflow: 0,
+        previewOverflow: 0,
+        previewScrolls: true,
+        controlsAligned: true,
+        desktopControlsInOneRow: true,
+        controlsFit: true,
+        textFits: true,
+      });
+    await preview.evaluate((el) => {
+      el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+    });
+    await expect(preview.locator(".receipt-total")).toBeInViewport();
+    await expect(preview.locator(".receipt-thanks, .receipt-policy").last()).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(dialog.getByRole("button", { name: "Imprimir", exact: true })).toBeInViewport();
+    await expect(close).toBeInViewport();
+    await dialog.screenshot({ path: testInfo.outputPath("receipt-" + viewport.width + ".png") });
+    await preview.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  }
+  await close.click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("settings confirms cash changes and keeps printing preferences separate", async ({ page }) => {
@@ -574,7 +715,7 @@ test("settings confirms cash changes and keeps printing preferences separate", a
   const paper = page.getByLabel("Formato de recibo");
   await expect(paper).toHaveValue("thermal");
   await expect(page.getByText("Ajustes confirmados.")).toHaveCount(0);
-  await paper.selectOption("a4");
+  await paper.selectOption("thermal-210");
   await page.getByRole("button", { name: "Guardar preferencia" }).click();
   await expect(page.getByText("Preferencia guardada en este navegador.")).toBeVisible();
   const printDraft = page.getByRole("button", { name: "Imprimir prueba", exact: true });
@@ -595,7 +736,7 @@ test("settings confirms cash changes and keeps printing preferences separate", a
   await printDraft.first().click();
   await expect(page.getByRole("dialog")).toContainText("Recibo de prueba");
   await page.getByRole("dialog").getByRole("button", { name: "Imprimir", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.printTest)).toContain("size: A4");
+  await expect.poll(() => page.evaluate(() => window.printTest)).toContain("size: 80mm 210mm");
   await page.getByRole("dialog").getByRole("button", { name: "Cerrar", exact: true }).click();
   await printDraft.last().click();
   await expect(page.getByRole("dialog")).toContainText("Etiqueta de prueba");
@@ -619,7 +760,7 @@ test("settings confirms cash changes and keeps printing preferences separate", a
   await expect(page.getByText(/Caché local del catálogo/)).toBeVisible();
   await page.reload();
   await page.getByRole("tab", { name: "Impresión" }).click();
-  await expect(paper).toHaveValue("a4");
+  await expect(paper).toHaveValue("thermal-210");
   await page.goto("/sales");
   await expect(page.getByRole("combobox", { name: "Tipo de cliente" })).toHaveText(
     "Cliente registrado",

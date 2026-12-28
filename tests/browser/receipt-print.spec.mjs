@@ -1,21 +1,24 @@
 import { expect, test } from "@playwright/test";
 import { receiptPolicyCopy } from "../../src/lib/receiptPolicy.js";
 
-for (const paper of ["a4", "thermal"]) {
+for (const paper of ["a4", "thermal", "thermal-210"]) {
   for (const [count, credit, tax, policy] of [
     [1, false, false, false],
     [5, true, true, true],
     [50, false, true, true],
   ]) {
     test(`${paper}: ${count} productos`, async ({ page }, testInfo) => {
-      await page.goto("/");
+      await page.route("**/receipt-print-fixture", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><nav>Men\u00fa del sistema</nav><article id="receipt-print"></article><button>Cerrar</button>',
+        }),
+      );
+      await page.goto("/receipt-print-fixture");
       await page.evaluate(async () => {
         const { printSaleReceipt } = await import("/src/lib/receiptPrint.ts");
         window.printSaleReceipt = printSaleReceipt;
-        document.body.innerHTML =
-          '<nav>Menú del sistema</nav><article id="receipt-print"></article><button>Cerrar</button>';
       });
-      await page.waitForFunction(() => typeof window.printSaleReceipt === "function");
       const copy = await page.evaluate(
         ({ paper, count, credit, tax, policy, receiptPolicyCopy }) => {
           const receipt = document.querySelector("#receipt-print");
@@ -63,6 +66,7 @@ for (const paper of ["a4", "thermal"]) {
                 resolve({
                   html: doc.documentElement.outerHTML,
                   width: rect.width,
+                  top: rect.top,
                   centered: Math.abs(rect.left + rect.right - frame.clientWidth) < 2,
                   overflow: printed.scrollWidth - printed.clientWidth,
                   sameText: printed.textContent === receipt.textContent,
@@ -88,6 +92,7 @@ for (const paper of ["a4", "thermal"]) {
       expect(copy.rows).toBe(count);
       expect(copy.numbersFit).toBe(true);
       expect(copy.centered).toBe(true);
+      expect(copy.top).toBeCloseTo(0, 1);
       expect(copy.overflow).toBeLessThanOrEqual(0);
       expect(Math.abs((copy.width * 25.4) / 96 - (paper === "a4" ? 90 : 72))).toBeLessThan(0.1);
       expect(copy.html).not.toContain("Menú del sistema");
@@ -96,6 +101,7 @@ for (const paper of ["a4", "thermal"]) {
 
       // Chromium prints the exact iframe document as the top-level page for PDF export.
       await page.setContent("<!doctype html>" + copy.html);
+      await expect(page.locator("#receipt-print tbody tr")).toHaveCount(count);
       const pdf = await page.pdf({
         preferCSSPageSize: true,
         path: testInfo.outputPath("receipt.pdf"),
@@ -104,9 +110,16 @@ for (const paper of ["a4", "thermal"]) {
       const pages = source.match(/\/Type\s*\/Page\b/g);
       if (count < 50) expect(pages).toHaveLength(1);
       else expect(pages.length).toBeGreaterThan(1);
-      const [, width, height] = source.match(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/);
-      expect(Math.abs((Number(width) * 25.4) / 72 - (paper === "a4" ? 210 : 80))).toBeLessThan(0.5);
-      if (paper === "a4") expect(Math.abs((Number(height) * 25.4) / 72 - 297)).toBeLessThan(0.5);
+      const boxes = [...source.matchAll(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/g)];
+      expect(boxes).toHaveLength(pages.length);
+      for (const [, width, height] of boxes) {
+        const widthMm = (Number(width) * 25.4) / 72;
+        const heightMm = (Number(height) * 25.4) / 72;
+        expect(Math.abs(widthMm - (paper === "a4" ? 210 : 80))).toBeLessThan(0.5);
+        if (paper === "a4") expect(Math.abs(heightMm - 297)).toBeLessThan(0.5);
+        if (paper === "thermal-210") expect(Math.abs(heightMm - 210)).toBeLessThan(0.5);
+        if (paper === "thermal" && count === 1) expect(heightMm).toBeLessThan(210);
+      }
     });
   }
 }

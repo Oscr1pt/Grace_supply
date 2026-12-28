@@ -30,7 +30,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { loadCashControlStatus } from "@/lib/cashControl";
-import { readReceiptPaper, saveReceiptPaper } from "@/lib/receiptPaperPreference";
+import {
+  parseReceiptPaper,
+  readReceiptPaper,
+  receiptPaperOptions,
+  saveReceiptPaper,
+} from "@/lib/receiptPaperPreference";
 import { printSaleReceipt, type ReceiptPaper } from "@/lib/receiptPrint";
 import { printBarcodeLabel } from "@/lib/barcodePrint";
 import { validateBusinessSettings } from "@/lib/settings-validation.js";
@@ -553,12 +558,15 @@ function SettingsPage() {
                     value={paper}
                     className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     onChange={(event) => {
-                      setPaperDraft(event.target.value === "a4" ? "a4" : "thermal");
+                      setPaperDraft(parseReceiptPaper(event.target.value));
                       setPaperStatus("");
                     }}
                   >
-                    <option value="thermal">Térmico · 80 mm</option>
-                    <option value="a4">A4</option>
+                    {receiptPaperOptions.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
                 </Field>
                 <p className="gs-muted">Puedes cambiar el formato al abrir cualquier recibo.</p>

@@ -1,7 +1,7 @@
-export type ReceiptPaper = "a4" | "thermal";
+export type ReceiptPaper = "a4" | "thermal" | "thermal-210";
 
 export async function printSaleReceipt(receipt: HTMLElement, paper: ReceiptPaper) {
-  const thermal = paper === "thermal";
+  const thermal = paper !== "a4";
   const frame = document.createElement("iframe");
   frame.title = "Impresión de recibo";
   frame.setAttribute("aria-hidden", "true");
@@ -10,7 +10,7 @@ export async function printSaleReceipt(receipt: HTMLElement, paper: ReceiptPaper
     position: "fixed",
     inset: "0 auto auto 0",
     width: thermal ? "80mm" : "210mm",
-    height: "297mm",
+    height: paper === "thermal-210" ? "210mm" : "297mm",
     border: "0",
     opacity: "0",
     pointerEvents: "none",
@@ -76,15 +76,18 @@ export async function printSaleReceipt(receipt: HTMLElement, paper: ReceiptPaper
     doc.body.append(content);
 
     await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-    // Cut short thermal receipts to their content. Long ones paginate with
-    // repeated table headings and margins instead of overflowing the roll width.
-    const heightMm = Math.min(
-      297,
-      Math.ceil((content.getBoundingClientRect().height * 25.4) / 96) + 9,
-    );
-    style.textContent += thermal
-      ? `@page { size: 80mm ${heightMm}mm; margin: 4mm; }`
-      : "@page { size: A4; margin: 12mm; }";
+    let pageSize = "A4";
+    if (paper === "thermal-210") {
+      pageSize = "80mm 210mm";
+    } else if (paper === "thermal") {
+      // Cut short receipts to content. Longer ones flow across pages.
+      const heightMm = Math.min(
+        297,
+        Math.ceil((content.getBoundingClientRect().height * 25.4) / 96) + 9,
+      );
+      pageSize = `80mm ${heightMm}mm`;
+    }
+    style.textContent += `@page { size: ${pageSize}; margin: ${thermal ? 4 : 12}mm; }`;
     printWindow.addEventListener("afterprint", () => frame.remove(), { once: true });
     printWindow.print();
   } catch (error) {
