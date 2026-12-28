@@ -15,6 +15,7 @@ const adminProfile = {
 const products = Array.from({ length: 18 }, (_, index) => ({
   id: `b1000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
   name: `Producto sintético ${String(index + 1).padStart(2, "0")}`,
+  brand: index === 1 || index >= 15 ? null : "Nóvar del Caribe",
   sku: `POS-${String(index + 1).padStart(3, "0")}`,
   quantity: 20,
   price: index === 17 ? 3610 : 125 + index,
@@ -213,11 +214,36 @@ test("integrated POS keeps cart while switching tabs and fits supported desktop 
   await expect(cashReceived).toHaveValue("");
   await sale.getByRole("button", { name: "Cancelar" }).click();
   const catalogSearch = page.getByRole("textbox", {
-    name: "Buscar productos por nombre, SKU o código de barras",
+    name: "Buscar productos por nombre, marca, SKU o identificador",
   });
+  await expect(
+    page.getByText("Busca por nombre, marca, SKU o identificador", { exact: true }),
+  ).toBeVisible();
+  const cards = page.locator(".pos-product-card");
+  await expect(cards).toHaveCount(12);
+  await expect(cards.nth(0).locator(".pos-product-brand")).toHaveText("Nóvar del Caribe");
+  await expect(cards.nth(1).locator(".pos-product-brand")).toHaveCount(0);
+  await expect(
+    cards.nth(0).locator(".pos-product-name + .pos-product-brand + .pos-product-sku"),
+  ).toHaveText("POS-001");
+  const pagination = page.locator(".pos-catalog-pagination");
+  await catalogSearch.fill("  VAR del ca  ");
+  await expect(pagination).toContainText("14 productos");
+  await expect(cards).toHaveCount(12);
+  await expect(cards.getByText("POS-002", { exact: true })).toHaveCount(0);
+  await pagination.getByRole("button", { name: "Siguiente" }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("POS-014");
   await catalogSearch.fill("POS-007");
   await expect(page.locator(".pos-product-card")).toHaveCount(1);
   await expect(page.getByRole("button", { name: /Agregar Producto sintético 07/ })).toBeVisible();
+  await catalogSearch.fill("sintetico 02");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("POS-002");
+  await expect(cards.first().locator(".pos-product-brand")).toHaveCount(0);
+  await catalogSearch.fill("000000000018");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("POS-018");
   await catalogSearch.clear();
   const tabs = page.getByRole("navigation", { name: "Vistas de ventas" });
 
@@ -229,6 +255,13 @@ test("integrated POS keeps cart while switching tabs and fits supported desktop 
   ];
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
+    await expect(pagination).toBeInViewport({ ratio: 1 });
+    const layout = await cards.evaluateAll((items) => ({
+      heights: [...new Set(items.map((item) => item.getBoundingClientRect().height))],
+      pageOverflow: document.documentElement.scrollHeight > innerHeight + 1,
+      catalogOverflowX: items[0].parentElement.scrollWidth > items[0].parentElement.clientWidth,
+    }));
+    expect(layout).toEqual({ heights: [104], pageOverflow: false, catalogOverflowX: false });
     const productCard = page.getByRole("button", { name: /Agregar Producto sintético 01/ });
     const receivesPointer = await productCard.evaluate((element) => {
       const rect = element.getBoundingClientRect();

@@ -417,6 +417,7 @@ export type Database = {
           id: UUID;
           sku: string;
           name: string;
+          brand: string | null;
           price: Numeric;
           quantity: number;
           tax_classification: "gravado" | "exento" | "pendiente";

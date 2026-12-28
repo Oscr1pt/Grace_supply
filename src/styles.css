@@ -178,8 +178,14 @@ main:has(.sales-page-root) > div {
   scrollbar-width: thin;
 }
 
+.pos-catalog {
+  display: flex;
+  flex-direction: column;
+}
+
 .pos-catalog-heading {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -193,15 +199,20 @@ main:has(.sales-page-root) > div {
 .pos-catalog-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
   gap: 0.65rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .pos-product-card {
-  display: flex;
+  display: grid;
   min-width: 0;
   min-height: 104px;
-  flex-direction: column;
-  gap: 0.35rem;
+  grid-template-rows: 1.125rem 0.875rem 0.875rem minmax(1rem, 1fr);
+  gap: 0.25rem;
   border: 1px solid var(--border);
   border-radius: 0.55rem;
   background: var(--card);
@@ -222,23 +233,37 @@ main:has(.sales-page-root) > div {
 .pos-product-card:disabled {
   opacity: 0.52;
 }
-.pos-product-name {
+.pos-product-name,
+.pos-product-brand,
+.pos-product-sku {
   overflow: hidden;
-  font-size: 0.82rem;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.pos-product-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+}
+.pos-product-brand,
 .pos-product-sku {
   color: var(--muted-foreground);
-  font-family: ui-monospace, monospace;
   font-size: 0.68rem;
+  line-height: 0.875rem;
+}
+.pos-product-brand {
+  grid-row: 2;
+}
+.pos-product-sku {
+  grid-row: 3;
+  font-family: ui-monospace, monospace;
 }
 .pos-product-meta {
   display: flex;
   justify-content: space-between;
   gap: 0.4rem;
-  margin-top: auto;
+  grid-row: 4;
+  align-self: end;
   font-size: 0.68rem;
 }
 .pos-product-meta strong {
@@ -247,6 +272,7 @@ main:has(.sales-page-root) > div {
 
 .pos-catalog-pagination {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;

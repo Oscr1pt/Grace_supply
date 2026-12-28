@@ -27,3 +27,9 @@ La prueba de interfaz nueva usa datos sintéticos interceptados y no afirma aute
 - Playwright comprobó 1280×720, 1366×768, 1440×900 y 1920×1080. Con cuatro artículos se ven tres filas completas y el carrito tiene desplazamiento propio. El pago simple cabe dentro del panel. Cancelar, Confirmar venta y los tres importes permanecen dentro del viewport.
 - A 1280×720, con efectivo, tarjeta, transferencia y crédito, el cuerpo se desplaza hasta el vencimiento y las acciones y los importes siguen visibles. La prueba también conserva el carrito al alternar las pestañas y agrega un SKU desde el escáner.
 - Las mediciones usan datos interceptados y dejan capturas `test-results/integrated-pos-refined-*.png`. Los pagos se cubren además con nueve pruebas unitarias focalizadas. El recorrido final con las cuentas de QA queda disponible en el entorno local.
+
+## Marca en el catálogo de Ventas
+
+- QA manual aprobado por el propietario para mostrar la marca debajo del nombre, omitirla cuando está vacía y buscar por marca sin perder nombre, SKU ni identificador.
+- El QA local comprobó búsquedas parciales, equivalencia de mayúsculas y acentos, productos sin marca, tarjetas de altura uniforme y paginación visible en los cuatro tamaños del perfil.
+- La migración 20261228194500 agrega solo la marca a la vista de lectura existente. El ensayo local verificó los resultados con las cuentas de administrador y operador y conservó las restricciones de acceso.

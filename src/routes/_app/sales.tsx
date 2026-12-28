@@ -339,7 +339,7 @@ function SalesPage() {
       .toLocaleLowerCase();
     return inventory.filter((item) => {
       if (!query) return true;
-      return [item.name, item.sku, item.id].some((value) =>
+      return [item.name, item.brand, item.sku, item.id].some((value) =>
         String(value ?? "")
           .normalize("NFD")
           .replace(/[\u0300-\u036f]/g, "")
@@ -928,7 +928,7 @@ function SalesPage() {
                 <div>
                   <h2 className="text-lg font-semibold">Productos</h2>
                   <p className="text-xs text-muted-foreground">
-                    Busca por nombre, SKU o identificador.
+                    Busca por nombre, marca, SKU o identificador
                   </p>
                 </div>
                 <Input
@@ -938,7 +938,7 @@ function SalesPage() {
                     setCatalogPage(1);
                   }}
                   placeholder="Buscar productos…"
-                  aria-label="Buscar productos por nombre, SKU o código de barras"
+                  aria-label="Buscar productos por nombre, marca, SKU o identificador"
                 />
               </div>
               {inventoryLoading ? (
@@ -968,6 +968,7 @@ function SalesPage() {
                 <div className="pos-catalog-cards">
                   {visibleCatalogProducts.map((item) => {
                     const unavailable = Number(item.quantity) < 1;
+                    const brand = item.brand?.trim();
                     return (
                       <button
                         type="button"
@@ -978,9 +979,14 @@ function SalesPage() {
                           const error = addLine(item);
                           if (error) toast.error(error);
                         }}
-                        aria-label={`Agregar ${item.name}, SKU ${item.sku}, ${item.quantity} disponibles`}
+                        aria-label={`Agregar ${item.name}${brand ? `, marca ${brand}` : ""}, SKU ${item.sku}, ${item.quantity} disponibles`}
                       >
                         <span className="pos-product-name">{item.name}</span>
+                        {brand && (
+                          <span className="pos-product-brand" title={brand}>
+                            {brand}
+                          </span>
+                        )}
                         <span className="pos-product-sku">{item.sku}</span>
                         <span className="pos-product-meta">
                           <span>
